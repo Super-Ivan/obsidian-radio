@@ -17,3 +17,12 @@ coverage
 .qa-*
 *.sqlite-*
 *.db-*
+
+# 本机资料与运行产物不进入镜像构建上下文
+/.local/
+/docs/
+/output/
+/artifacts/
+**/*.key
+**/*.pem
+**/.env

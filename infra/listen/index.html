@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#082928"><title>黑曜石电台 · 随身听</title>
+<link rel="stylesheet" href="/radio/style.css"><script defer src="/radio/app.js"></script>
+</head><body>
+<header><a href="/reader/">← 返回阅读</a><strong>黑曜石电台</strong><button id="exit" hidden>退出</button></header>
+<main>
+<section class="deck">
+<svg viewBox="0 0 640 228" aria-hidden="true">
+<defs><linearGradient id="dusk" x2="0" y2="1"><stop stop-color="#508887"/><stop offset="1" stop-color="#ffe7a5"/></linearGradient>
+<pattern id="lines" width="8" height="5" patternUnits="userSpaceOnUse"><path d="M0 1H8" stroke="#052925" opacity=".09"/></pattern></defs>
+<rect width="640" height="228" fill="url(#dusk)"/>
+<circle cx="444" cy="124" r="81" fill="#ffbb6a"/>
+<path fill="#548782" d="M0 131L69 91 112 110 188 85 266 137 293 130 356 153 419 127 460 146 528 114 640 135V228H0Z"/>
+<path fill="#286461" d="M0 144L88 155 153 137 213 143 305 176 382 146 414 156 473 135 516 141 606 96 640 92V228H0Z"/>
+<path fill="#103f3d" d="M0 114L100 146 163 165 211 153 257 157 309 180 417 188 482 165 536 159 640 126V228H0Z"/>
+<g fill="none" stroke="#113f3c" stroke-width="3"><path d="M197 162L219 52 241 162M206 122H232L201 146H235L206 122M211 98H227L216 76H222"/>
+<path d="M199 32Q179 52 199 72M239 32Q259 52 239 72M188 20Q156 52 188 84M250 20Q282 52 250 84" stroke-width="2"/></g>
+<circle cx="219" cy="52" r="7" fill="#ff9d4e"/>
+<path fill="#062525" d="M0 173Q130 196 200 180T420 206L640 167V228H0Z"/>
+<rect width="640" height="228" fill="url(#lines)"/>
+</svg>
+<div class="face">
+<form id="login" hidden>
+<h1>随身听</h1>
+<label for="key">输入独立播放口令，收听已分享的节目</label>
+<div class="entry"><input required id="key" type="password" autocomplete="off" maxlength="80"><button class="accent">收听</button></div>
+</form>
+<div id="player" hidden>
+<p id="position"></p><h1 id="title"></h1>
+<audio preload="metadata"></audio>
+<input id="seek" type="range" value="0" min="0" max="1" step="0.1" aria-label="播放位置">
+<div class="times"><output id="time">0:00</output><span id="duration"></span></div>
+<div class="controls">
+<button id="prev" aria-label="上一期"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h3v16H4zM20 4 8 12l12 8z"/></svg></button><button id="back" aria-label="后退十秒">−10</button>
+<button class="accent" id="play">播放</button>
+<button id="next10" aria-label="前进十秒">+10</button><button id="next" aria-label="下一期"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 4h3v16h-3zM4 4l12 8-12 8z"/></svg></button>
+</div>
+</div>
+<p id="message" role="status">正在连接电台…</p>
+</div></section>
+<section id="library" hidden><h2>节目单</h2><div id="tracks"></div><footer>进度保存在此浏览器。<button id="forget">清除进度</button></footer></section>
+</main></body></html>

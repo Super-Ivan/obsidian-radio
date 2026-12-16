@@ -1,0 +1,3 @@
+[submodule "tools/feedbridge"]
+	path = tools/feedbridge
+	url = https://github.com/Super-Ivan/feedbridge.git

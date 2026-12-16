@@ -1,0 +1,14 @@
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ${VAULT_HOST_PATH:?Set VAULT_HOST_PATH in .env}
+        target: ${VAULT_ROOT:-/vault}
+        read_only: true
+
+  worker:
+    volumes:
+      - type: bind
+        source: ${VAULT_HOST_PATH:?Set VAULT_HOST_PATH in .env}
+        target: ${VAULT_ROOT:-/vault}
+        read_only: true

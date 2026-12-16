@@ -1,0 +1,60 @@
+services:
+  web:
+    image: obsidian-radio-web:latest
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: infra/web.Dockerfile
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+
+  api:
+    image: obsidian-radio-api:latest
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: infra/api.Dockerfile
+    env_file:
+      - ../.env
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      HOST: 0.0.0.0
+      PORT: 3001
+      GIT_SHA: ${GIT_SHA:-dev}
+      OBSIDIAN_RADIO_DB_PATH: /data/obsidian-radio.sqlite
+      OBSIDIAN_RADIO_STORAGE_ROOT: /data/storage
+      OBSIDIAN_RADIO_TIMEZONE: ${OBSIDIAN_RADIO_TIMEZONE:-Asia/Shanghai}
+      EDGE_TTS_PYTHON_BIN: python3
+      VAULT_ROOT: ${VAULT_ROOT:-/vault}
+      ELIGIBLE_FOLDERS: ${ELIGIBLE_FOLDERS:-}
+    expose:
+      - "3001"
+    volumes:
+      - obsidian-radio-data:/data
+
+  worker:
+    image: obsidian-radio-worker:latest
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: infra/worker.Dockerfile
+    env_file:
+      - ../.env
+    depends_on:
+      - api
+    environment:
+      OBSIDIAN_RADIO_DB_PATH: /data/obsidian-radio.sqlite
+      OBSIDIAN_RADIO_STORAGE_ROOT: /data/storage
+      OBSIDIAN_RADIO_TIMEZONE: ${OBSIDIAN_RADIO_TIMEZONE:-Asia/Shanghai}
+      EDGE_TTS_PYTHON_BIN: python3
+      EDGE_TTS_VOICE: ${EDGE_TTS_VOICE:-zh-CN-YunyangNeural}
+      VAULT_ROOT: ${VAULT_ROOT:-/vault}
+      ELIGIBLE_FOLDERS: ${ELIGIBLE_FOLDERS:-}
+    volumes:
+      - obsidian-radio-data:/data
+
+volumes:
+  obsidian-radio-data:

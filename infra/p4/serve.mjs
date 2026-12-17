@@ -2,12 +2,13 @@ import {buildApp} from "./radio.mjs";
 import {readFileSync,createReadStream,existsSync} from "node:fs";
 import {createServer} from "node:https";
 import {request} from "node:http";
-import {access} from "./access.mjs";
+import {access,siteOrigin} from "./access.mjs";
 import {randomBytes} from "node:crypto";
 import {X509Certificate} from "node:crypto";
 import {extname} from "node:path";
 process.umask(0o077);
 const root=process.env.P4_LOCAL_ROOT||"";
+const origin=siteOrigin(process.env);
 const read=name=>readFileSync(root+"/private/"+name,"utf8").trim();
 const password=read("password"),secret=read("session");
 if(password.length<24||secret.length<48)throw Error("Missing offline credentials");
@@ -24,7 +25,7 @@ const types={".html":"text/html; charset=utf-8",".css":"text/css",".js":"text/ja
 const bootstrap=await app.inject({method:"POST",url:"/auth/login",payload:{password:internalPassword}});
 if(bootstrap.statusCode!==204)throw Error("Cannot initialize local sessions");
 const guard=access({file:root+"/data/storage/.p4-access",initial:password,
-  origin:root?"https://127.0.0.1:18443":"https://192.168.0.42:18080",
+  origin,
   internal:bootstrap.headers["set-cookie"].split(";")[0]});
 const tls=createServer({key:read("key.pem"),cert:read("cert.pem"),minVersion:"TLSv1.2"},(req,res)=>{
   const path=req.url.split("?")[0];
@@ -55,7 +56,7 @@ const tls=createServer({key:read("key.pem"),cert:read("cert.pem"),minVersion:"TL
     res.writeHead(403,{"content-type":"application/json; charset=utf-8"});
     res.end(JSON.stringify({message:"内网验收版已关闭内容生产及外部请求。"}));return;
   }
-  if(req.method==="POST"&&req.headers.origin&&req.headers.origin!==(root?"https://127.0.0.1:18443":"https://192.168.0.42:18080")){
+  if(req.method==="POST"&&req.headers.origin&&req.headers.origin!==origin){
     res.writeHead(403);res.end();return;
   }
   app.server.emit("request",req,res);
@@ -75,7 +76,6 @@ async function sender(req,res,path){
     res.setHeader("content-type",types[extname(file)]);
     res.end(readFileSync(new URL("./sender-"+file,import.meta.url)));return;
   }
-  const origin=root?"https://127.0.0.1:18443":"https://192.168.0.42:18080";
   const size=Number(req.headers["content-length"]);
   if(path!=="/sender/api"||req.method!=="POST"||req.headers.origin!==origin||
      req.headers["content-type"]!=="application/json"||!(size>0&&size<=65536)){

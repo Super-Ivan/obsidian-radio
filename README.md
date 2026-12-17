@@ -35,3 +35,9 @@ docker compose --env-file .env -f infra/docker-compose.yml up --build
 浏览器访问 [本机 8080](http://127.0.0.1:8080)。基础编排使用独立数据卷。导入真实笔记前，先阅读[只读挂载配置](infra/docker-compose.vault.yml)并限制可选目录。
 
 **隐私边界**　语音合成和外部模型可能把文本发送给提供商。先检查设置、费用与内容授权。`infra/p4` 保留家庭版扩展源码，依赖自备证书、运行配置和引导音频，基础编排不包含这些材料。
+
+## P4 家庭入口
+
+P4 编排与基础版单独配置。按 [模板](infra/p4/.env.example) 准备 infra/p4/.env。先用 docker compose --env-file infra/p4/.env -f infra/p4/compose.yaml config --quiet 核对。RADIO_BIND 只允许内网 IPv4 或 127.0.0.1，RADIO_PORT 默认为 18080。P4 的 HTTPS Origin 由这两个值确定，登录与 /sender/ 共用。FeedBridge P4 的两项配置必须相同。
+
+不要只替换 serve.mjs。更新时应同时验证 access.mjs、编排、证书和配套发送工具，保留原数据卷与身份文件。P4_LOCAL_ROOT 仅用于隔离测试。离线回归运行 node --test infra/p4/access/*.test.mjs。

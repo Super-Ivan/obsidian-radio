@@ -21,6 +21,8 @@ services:
     command: ["release/serve.mjs"]
     environment:
       NODE_EXTRA_CA_CERTS: /private/cert.pem
+      RADIO_BIND: "${RADIO_BIND:?set RADIO_BIND}"
+      RADIO_PORT: "${RADIO_PORT:-18080}"
       GIT_SHA: radio-p4b
       OBSIDIAN_RADIO_OWNER_ID: p4-demo
     volumes:
@@ -48,7 +50,7 @@ services:
   edge:
     <<: *base
     command: ["release/gateway.mjs"]
-    ports: ["192.168.0.42:18080:18080"]
+    ports: ["${RADIO_BIND:?set RADIO_BIND}:${RADIO_PORT:-18080}:18080"]
     networks: [isolated, ingress]
     volumes:
       - ./current:/app/release:ro

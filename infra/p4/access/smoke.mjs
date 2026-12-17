@@ -1,6 +1,7 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
-const base="https://127.0.0.1:8443",origin="https://192.168.0.42:18080";
+import {siteOrigin} from "./access.mjs";
+const base="https://127.0.0.1:8443",origin=siteOrigin(process.env);
 const password=readFileSync("/private/password","utf8").trim();
 const post=(body,cookie="",site=origin)=>({method:"POST",headers:{cookie,origin:site,"content-type":"application/json"},body:JSON.stringify(body)});
 const url=base+"/auth/login";

@@ -1,5 +1,21 @@
 import {createHash,randomBytes,scryptSync,timingSafeEqual} from "node:crypto";
 import {readFileSync,writeFileSync,renameSync,lstatSync} from "node:fs";
+import {isIPv4} from "node:net";
+
+// 只从受信的启动参数计算 Origin，不从 Host、转发头或请求体推导。
+export function siteOrigin(env){
+  if(env.P4_LOCAL_ROOT) return "https://127.0.0.1:18443";
+  const host=env.RADIO_BIND,port=env.RADIO_PORT??"18080";
+  if(typeof host!=="string" || !isIPv4(host) || typeof port!=="string" ||
+     !/^[1-9][0-9]{3,4}$/.test(port) || Number(port)<1024 || Number(port)>65535){
+    throw Error("Invalid RADIO_BIND or RADIO_PORT");
+  }
+  const [a,b]=host.split(".").map(Number);
+  if(!(host==="127.0.0.1" || a===10 || (a===172&&b>=16&&b<=31) || (a===192&&b===168))){
+    throw Error("A private IPv4 radio address is required");
+  }
+  return "https://"+host+":"+port;
+}
 const name="__Host-radio-p4";
 const hash=x=>createHash("sha256").update(x).digest("hex");
 const random=()=>randomBytes(32).toString("base64url");

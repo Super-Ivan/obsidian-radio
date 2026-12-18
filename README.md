@@ -1,5 +1,7 @@
 # Obsidian Radio · 个人电台
 
+[开发交接与最小验证](HANDOFF.md)
+
 把来不及读的文章编成一档中文节目。先在浏览器里从 Markdown 笔记、RSS 和收件箱挑选素材，再编排、生成播报稿，最后到节目库播放和续听。
 
 **React + Vite**　·　**Fastify + SQLite**　·　**Node.js + Python**

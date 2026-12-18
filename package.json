@@ -9,7 +9,8 @@
     "build": "npm run build --workspaces --if-present",
     "dev": "npm run dev --workspace @obsidian-radio/api",
     "lint": "npm run lint --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test:p4 && npm run test --workspaces --if-present",
+    "test:p4": "node --test infra/p4/build.test.mjs infra/p4/access/site.test.mjs infra/p4/access/expiry.test.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {

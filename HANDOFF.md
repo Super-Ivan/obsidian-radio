@@ -27,6 +27,12 @@ git submodule status -- tools/feedbridge
 node --import tsx --test tools/feedbridge/contract.test.mjs tools/feedbridge/pair.test.mjs
 ~~~
 
+## 中文路径回归
+
+根目录执行 `npm ci` 后，运行 `npm run test:p4`。它覆盖入口检查及[构建路径测试](infra/p4/build.test.mjs)，也已纳入 `npm test`。构建测试在临时中文目录内创建虚构网页、脚本和音频占位文件，分别用绝对路径和相对路径调用实际构建脚本，不需要家庭配置或运行中的服务。
+
+Windows 上改动 Web 资源复制时保留 `await cp(...)`，核对中文父目录、文件名和内容，不能仅凭进程退出码判断复制成功。
+
 ## 审查与回退
 
 - FeedBridge 在自己的仓库开发。先验证桥候选版本，再决定是否更新本库的固定提交。记录两边的提交号和联合测试结果。

@@ -12,9 +12,36 @@
 
 点击试听只会为[固定短稿](packages/core/src/audition.ts)请求语音，可复用已生成的试听文件。已选笔记不会随试听发送。Edge 使用原生语速和力度，缺少 FFmpeg 时只保留读法与原生节奏。DeepSeek 将开场、正文和收尾分组合成，在本地调整速度、力度和停顿，可能增加请求次数和费用。长文会合并部分短段，实际停顿也受说话人影响。
 
-**在 Windows 本地对听**　安装下方项目依赖，确认有 Microsoft Huihui Desktop、FFmpeg 和 ffprobe 后，在根目录运行 `node --import tsx scripts/director-demo.mjs`，打开 `.local/director-v2/listen.html`。四版共用一篇原创短稿、同一离线音色及相同的响度处理，可分别比较问句后的停顿和最后一句的速度。此演示验证分段和音频处理，不能预测云端音色。生成的音频仅供本地审听。点「从第 17 秒听转折」，对比“不过，最受欢迎的那一期，只有雨声”前后的语速与留白。
+**在 Windows 本地对听**　安装下方项目依赖，确认有 Microsoft Huihui Desktop、FFmpeg 和 ffprobe 后，在根目录运行 `node --import tsx scripts/director-demo.mjs`，打开终端打印的 `listen.html`。四版共用一篇原创短稿、同一离线音色及相同的响度处理，可分别比较问句后的停顿和最后一句的速度。此演示验证分段和音频处理，不能预测云端音色。生成的音频仅供本地审听。点「从第 17 秒听转折」，对比“不过，最受欢迎的那一期，只有雨声”前后的语速与留白。
 
-故事模式每篇最多突出一次短转折。DeepSeek 将开场和结尾独立处理，转折相对常规正文分组最多再多一次请求。需要拆成三段的长批次保留段落边界，避免给整批文字减速。复测失败或响度超出容差时，试听与节目摘要会提示人工核对。
+故事模式每篇最多突出一次短转折。DeepSeek 将开场和结尾独立处理，转折相对常规正文分组最多再多一次请求。当转折出现在长批次中间，保留段落换行并提示节奏简化。正文按字数加权调速。复测失败或响度超出容差时，试听与节目摘要会提示人工核对。
+
+## 换一副声音，听完《蓝椅子》
+
+> 如果有一天，你收到了一张照片，背面写着，麻烦把声音寄回来，你会怎么办？
+
+姐姐寄来了一张老照片。为了找回照片里的声音，讲述者带着录音机，回到了外婆住过的小巷。[这篇原创故事](scripts/listening/blue-chair.txt)有两种六分多钟的普通话演绎。
+
+![离线盲听室，蓝椅子封面与随声音定位的原稿。点转折，两种声音都能跳到巷子安静下来的那一段。](README-assets/blue-chair.png)
+
+先听开场，切换 A 和 B，再点「转折」听巷子突然静下来的那一刻。换声从当前段落开头重播。听到结尾再选一版，点「揭晓音色」查看实测响度和峰值。选票只留在当前页面。
+
+<details>
+<summary>在本机生成两版 MP3 和离线试听页</summary>
+
+这是独立的试听工具，使用 [Kokoro 中文离线模型](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html) 和电台的故事节奏、音频处理流程。它只读上面的故事，不访问笔记、麦克风或语音服务。不会改动日常电台的默认音色。
+
+准备 Node.js 24、Python 3.11、FFmpeg 和 ffprobe。下载 [Kokoro v1.1-zh INT8 模型包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2)，把解压目录放在仓库旁边。下例使用 [103 种音色版本](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_1.html)中的 29 和 63。建议在独立的 Python 虚拟环境运行。
+
+~~~sh
+npm ci
+python -m pip install numpy sherpa-onnx==2.0.4
+node --import tsx scripts/listening/build.mjs ../kokoro-int8-multi-lang-v1_1
+~~~
+
+等待编码和音量复测结束，用浏览器打开 `output/blue-chair/index.html`。拷贝时保留同目录的两个 MP3。可在命令末尾追加新目录和进程数，例如 `output/second-listen 2`。已有目录不会被覆盖。本地模型、音频和选票不进仓库。
+
+</details>
 
 ## 先试一篇
 

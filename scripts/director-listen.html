@@ -21,7 +21,9 @@ document.querySelector("#copy").textContent=auditionText;
 function display(i){
  document.querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
  const r=rows[i];
- statusLine.textContent=r.seconds+" 秒 · "+r.integratedLufs+" LUFS · 峰值 "+r.truePeakDb+" dBTP";
+ const measurement=Number.isFinite(r.integratedLufs)&&Number.isFinite(r.truePeakDb)
+   ? r.integratedLufs+" LUFS · 峰值 "+r.truePeakDb+" dBTP" : "未取得响度结果";
+ statusLine.textContent=[r.seconds+" 秒",measurement,r.fallback].filter(Boolean).join(" · ");
 }
 rows.forEach((r,i)=>{
  const b=document.createElement("button");b.textContent=["原声","故事","简报","夜读"][i];

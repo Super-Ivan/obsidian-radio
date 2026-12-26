@@ -51,7 +51,16 @@ export const countBillableCharacters = (text: string): number => {
   return total;
 };
 
-const terminalPunctuationPattern = /(?<=[。！？!?；;，,、：:\n])/u;
+const terminalPunctuationPattern = /(?<=[。！？!?；;，,、：:\n])(?!(?<=\p{Nd}[，,：:])\p{Nd})/u;
+
+// 预算允许时把千位数、比例、时间等当作一个单元。超长连续数字仍逐字符切分。
+function* speechUnits(sentence: string, maxBillable: number) {
+  const pattern = /[+＋\-−－]?\p{Nd}+(?:[,，.．:：]\p{Nd}+)*[%％]?|./gsu;
+  for (const [unit] of sentence.matchAll(pattern)) {
+    if (unit.length > maxBillable && countBillableCharacters(unit) > maxBillable) yield* unit;
+    else yield unit;
+  }
+}
 
 /**
  * 把单个超长段落切成计费字符 ≤ maxBillable 的片段。
@@ -75,17 +84,18 @@ const splitOversizedParagraph = (text: string, maxBillable: number): string[] =>
     let current = "";
     let currentUnits = 0;
 
-    for (const character of sentence) {
-      const units = isHanCharacter(character) ? 2 : 1;
+    for (const unit of speechUnits(sentence, maxBillable)) {
+      const units = countBillableCharacters(unit);
+      if (units > maxBillable) throw new Error("分批上限不足以容纳单个字符");
 
       if (current && currentUnits + units > maxBillable) {
         pieces.push(current.trim());
-        current = character;
+        current = unit;
         currentUnits = units;
         continue;
       }
 
-      current += character;
+      current += unit;
       currentUnits += units;
     }
 

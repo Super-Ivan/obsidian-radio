@@ -1,9 +1,37 @@
 import { splitIntoBatches } from "./deepseek";
 import { planDirection, type Direction, type Cue } from "./direction";
 
+type Batch = Cue & { turnMerged?: true };
+
+function join(parts: Cue[]): Batch {
+  if (parts.length === 1) return parts[0];
+  // One PCM response gets one set of controls. Weight the ordinary lines by
+  // their spoken length, never applying a reversal's accent to a whole batch.
+  let weight = 0, rate = 0, volume = 0;
+  for (const cue of parts) {
+    if (cue.turn) continue;
+    const n = cue.text.replace(/\s+/gu, "").length;
+    weight += n;
+    rate += n * parseFloat(cue.rate);
+    volume += n * parseFloat(cue.volume);
+  }
+  const percent = (total: number) => {
+    const value = Math.round(total / weight);
+    return (value >= 0 ? "+" : "") + value + "%";
+  };
+  return {
+    phase: parts[0].phase,
+    text: parts.map(c => c.text).join("\n\n"),
+    rate: percent(rate),
+    volume: percent(volume),
+    pauseMs: parts.at(-1)!.pauseMs,
+    ...(parts.some(c => c.turn) ? {turnMerged: true as const} : {})
+  };
+}
+
 // Preserve provider-sized body batches. A single short reversal may split one
 // batch into two; never slow down a whole chapter to accent a single line.
-export function directedBatches(text: string, direction: Direction): Cue[] {
+export function directedBatches(text: string, direction: Direction): Batch[] {
   const cues = planDirection(text, direction).flatMap(cue => {
     const pieces = splitIntoBatches([cue.text]);
     return pieces.map((text,i) => ({
@@ -24,11 +52,6 @@ export function directedBatches(text: string, direction: Direction): Cue[] {
     }
     if(size!==batch.length)throw Error("声音分组与正文不一致");
     const pivot=parts.findIndex(part=>part.turn);
-    const join=(list:Cue[])=>({
-      ...(list.find(part=>!part.turn)??list[0]),
-      text:list.map(c=>c.text).join("\n\n"),
-      pauseMs:list.at(-1)!.pauseMs
-    });
     if(pivot<0 || parts.length===1)return [join(parts)];
     if(pivot===0)return [parts[0],join(parts.slice(1))];
     if(pivot===parts.length-1)return [join(parts.slice(0,pivot)),parts[pivot]];

@@ -168,6 +168,25 @@ describe("splitIntoBatches", () => {
     expect(batches.join("").length).toBe(20_000);
   });
 
+  it("keeps ordinary numbers together at soft and hard boundaries", () => {
+    for (const token of ["1，250%", "12,500.30％", "-3.5%", "12：30", "2026"]) {
+      for (const length of [4470, 4497, 4498, 4499, 4500, 4510]) {
+        const text = "甲".repeat(length) + token + "乙".repeat(170) + "。";
+        const batches = splitIntoBatches([text]);
+        expect(batches).toHaveLength(2);
+        expect(batches.join("")).toBe(text);
+        expect(batches.some(part => part.includes(token))).toBe(true);
+        expect(batches.every(part => countBillableCharacters(part) <= 9_000)).toBe(true);
+      }
+    }
+  });
+
+  it("hard-splits numbers longer than the budget and refuses indivisible characters", () => {
+    const text = "9".repeat(21);
+    expect(splitIntoBatches([text], 10)).toEqual(["9".repeat(10), "9".repeat(10), "9"]);
+    expect(() => splitIntoBatches(["甲"], 1)).toThrow(/分批上限/);
+  });
+
   it("rejects a non-positive limit", () => {
     expect(() => splitIntoBatches(["中文"], 0)).toThrow(/分批上限/);
   });

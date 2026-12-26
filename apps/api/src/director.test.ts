@@ -20,6 +20,11 @@ it("isolates the fixed audition by provider, preset and voice, including fallbac
     const spy=vi.spyOn(worker,"createConfiguredSynthesizer").mockReturnValue(async input=>{
       expect(input.scriptText).toBe(auditionText);
       expect(input.summary).toBe(auditionText);
+      if (!input.direction) {
+        expect(input.segments.map(segment=>segment.text)).toEqual(auditionText.split("\n\n"));
+        expect(input.segments[0]).toMatchObject({rate:"-3%",pitch:"+8Hz"});
+        expect(input.segments[1].rate).toBe("-1%");
+      }
       if(input.direction==="brief")throw Error("private failure detail");
       mkdirSync(join(storageRoot,"audio"),{recursive:true});
       writeFileSync(join(storageRoot,"audio",input.programId+".mp3"),"fixture");
@@ -43,6 +48,9 @@ it("isolates the fixed audition by provider, preset and voice, including fallbac
     expect(failed.body).not.toContain("private");
     await preview({direction:"brief"});
     expect(spy).toHaveBeenCalledTimes(5);
+    const plain = await preview({direction:undefined});
+    expect(plain.statusCode).toBe(200);
+    expect(plain.json().audioUrl).toContain("preview-director-v3-edge-zh-CN-YunxiNeural-plain");
     vi.stubEnv("TTS_PROVIDER","deepseek");
     vi.stubEnv("DEEPSEEK_API_KEY","");
     expect((await preview({voiceId:"tide",consent:"deepseek"})).statusCode).toBe(503);

@@ -148,7 +148,7 @@ describe("ffmpeg argument construction", () => {
     expect(filters).toContain("measured_thresh=-38.07");
     expect(filters).toContain("offset=1.63");
     expect(filters).toContain("linear=true");
-    expect(filters).toContain("aresample=44100");
+    expect(filters).toContain("aresample=44100,apad=pad_len=133,alimiter=limit=0.74:attack=3:release=20:level=disabled");
     expect(filters).not.toContain("print_format=json");
 
     expect(args).toContain("libmp3lame");
@@ -384,6 +384,19 @@ describe.runIf(hasFfmpeg)("renderProgramAudio (real ffmpeg)", () => {
         .map((line) => line.split("=") as [string, string])
     );
   };
+
+  it("marks cues using processed audio, including trimmed silence and speed", async () => {
+    const cue = {phase:"body" as const,text:"示例",pauseMs:350,rate:"+25%",volume:"+0%"};
+    const part = Buffer.concat([createFixturePcm(2),Buffer.alloc(24000)]);
+    const result = await renderProgramAudio({
+      pcmChunks:[part,part], cues:[cue,{...cue,pauseMs:0}],
+      outputPath:join(workDir,"position.mp3"),logger:()=>undefined
+    });
+    expect(result.cueStartsMs?.[0]).toEqual(0);
+    // 2s at 1.25x, then up to 120ms of tail and the 350ms preset pause.
+    expect(result.cueStartsMs?.[1]).toBeGreaterThan(1900);
+    expect(result.cueStartsMs?.[1]).toBeLessThan(2150);
+  },120_000);
 
   it("produces 44.1k/128k mono mp3 within the loudness target", async () => {
     const outputPath = join(workDir, "real-render.mp3");

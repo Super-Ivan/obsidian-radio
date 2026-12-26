@@ -70,6 +70,13 @@ function safelyPauseAudio(audio: HTMLAudioElement | null) {
   }
 }
 
+const previewSelector = "audio[data-radio-preview]";
+function pausePreviews() {
+  for (const preview of document.querySelectorAll<HTMLAudioElement>(previewSelector)) {
+    if (!preview.paused) safelyPauseAudio(preview);
+  }
+}
+
 export function formatPlaybackTime(totalSeconds: number) {
   if (!Number.isFinite(totalSeconds) || totalSeconds < 0) {
     return "00:00";
@@ -152,6 +159,7 @@ export function AudioPlayer({
   const [isChaptersOpen, setIsChaptersOpen] = useState(false);
   const [isSleepMenuOpen, setIsSleepMenuOpen] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speechRef = useRef<SpeechSynthesisUtterance | null>(null);
   const loadedUrlRef = useRef<string | null>(null);
   const dockRef = useRef<HTMLElement | null>(null);
   const handledAutoplayTokenRef = useRef<number | null>(null);
@@ -250,10 +258,35 @@ export function AudioPlayer({
     }
   }, []);
 
+  const cancelSpeech = useCallback(() => {
+    if (!speechRef.current) return;
+    // Some browsers deliver the canceled utterance's callbacks after a new play.
+    speechRef.current = null;
+    window.speechSynthesis.cancel();
+  }, []);
+
+  useEffect(() => {
+    // Native play does not bubble. Take focus only once a preview actually
+    // starts, so a failed or blocked audition leaves the program playing.
+    const onPreviewPlay = (event: Event) => {
+      const preview = event.target;
+      if (!(preview instanceof HTMLAudioElement) || !preview.matches(previewSelector) || preview.paused) return;
+      const audio = audioRef.current;
+      if (audio && !audio.paused) safelyPauseAudio(audio);
+      if (speechRef.current) {
+        cancelSpeech();
+        setTransport("paused");
+      }
+    };
+    document.addEventListener("play", onPreviewPlay, true);
+    return () => document.removeEventListener("play", onPreviewPlay, true);
+  }, [cancelSpeech]);
+
   const beginSleepFadeOut = useCallback(() => {
     const audio = audioRef.current;
 
     if (!audio) {
+      cancelSpeech();
       setTransport("paused");
       setSleep({ mode: "off" });
       setSleepRemainingSeconds(null);
@@ -280,7 +313,7 @@ export function AudioPlayer({
         writePositionThrottledRef.current?.flush();
       }
     }, SLEEP_FADE_STEP_MS);
-  }, [persistPlayerState, stopSleepFade]);
+  }, [cancelSpeech, persistPlayerState, stopSleepFade]);
 
   const clearSleep = useCallback(() => {
     stopSleepFade();
@@ -299,9 +332,7 @@ export function AudioPlayer({
     setIsChaptersOpen(false);
     setIsSleepMenuOpen(false);
 
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    cancelSpeech();
 
     setAudioError("");
     loadedUrlRef.current = null;
@@ -327,7 +358,7 @@ export function AudioPlayer({
         document.title = `${program.title} · 黑曜石电台`;
       }
     }
-  }, [persistPlayerState, program?.id, versionedAudioUrl]);
+  }, [cancelSpeech, persistPlayerState, program?.id, versionedAudioUrl]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -374,14 +405,12 @@ export function AudioPlayer({
     return () => {
       stopSleepFade();
 
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      cancelSpeech();
 
       writePositionThrottledRef.current?.flush();
       clearMediaSession();
     };
-  }, [stopSleepFade]);
+  }, [cancelSpeech, stopSleepFade]);
 
   const saveCurrentPosition = useCallback(() => {
     writePositionThrottledRef.current?.flush();
@@ -450,7 +479,7 @@ export function AudioPlayer({
     }
 
     if (transport === "playing") {
-      window.speechSynthesis.cancel();
+      cancelSpeech();
       setTransport("paused");
       return;
     }
@@ -459,16 +488,22 @@ export function AudioPlayer({
     utterance.lang = "zh-CN";
     utterance.rate = playbackRate;
     utterance.onend = () => {
+      if (speechRef.current !== utterance) return;
+      speechRef.current = null;
       setTransport("ended");
     };
     utterance.onerror = () => {
+      if (speechRef.current !== utterance) return;
+      speechRef.current = null;
       setTransport("paused");
     };
 
-    window.speechSynthesis.cancel();
+    cancelSpeech();
+    pausePreviews();
+    speechRef.current = utterance;
     window.speechSynthesis.speak(utterance);
     setTransport("playing");
-  }, [isFailedWithoutAudio, playbackRate, previewText, program, transport, versionedAudioUrl]);
+  }, [cancelSpeech, isFailedWithoutAudio, playbackRate, previewText, program, transport, versionedAudioUrl]);
 
   useEffect(() => {
     if (!program || !autoplayRequest || autoplayRequest.programId !== program.id) {
@@ -482,13 +517,13 @@ export function AudioPlayer({
     handledAutoplayTokenRef.current = autoplayRequest.token;
     if (autoplayRequest.pause) {
       if (audioRef.current) safelyPauseAudio(audioRef.current);
-      else window.speechSynthesis?.cancel();
+      else cancelSpeech();
       setTransport("paused");
       saveCurrentPosition();
       return;
     }
     void startPlayback();
-  }, [autoplayRequest, program, playbackRate, previewText, startPlayback, saveCurrentPosition, versionedAudioUrl]);
+  }, [autoplayRequest, cancelSpeech, program, playbackRate, previewText, startPlayback, saveCurrentPosition, versionedAudioUrl]);
 
   const togglePlayback = useCallback(async () => {
     if (!program) {
@@ -498,8 +533,8 @@ export function AudioPlayer({
     if (transport === "playing") {
       if (versionedAudioUrl && audioRef.current) {
         safelyPauseAudio(audioRef.current);
-      } else if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+      } else {
+        cancelSpeech();
       }
 
       setTransport("paused");
@@ -508,7 +543,7 @@ export function AudioPlayer({
     }
 
     await startPlayback();
-  }, [program, saveCurrentPosition, startPlayback, transport, versionedAudioUrl]);
+  }, [cancelSpeech, program, saveCurrentPosition, startPlayback, transport, versionedAudioUrl]);
 
   const seekTo = useCallback(
     (nextSeconds: number) => {
@@ -636,6 +671,8 @@ export function AudioPlayer({
       onPause: () => {
         if (audioRef.current) {
           safelyPauseAudio(audioRef.current);
+        } else {
+          cancelSpeech();
         }
 
         setTransport("paused");
@@ -649,7 +686,7 @@ export function AudioPlayer({
     });
 
     return detach;
-  }, [goToNextProgram, goToPreviousProgram, saveCurrentPosition, seekTo, skipBy, startPlayback]);
+  }, [cancelSpeech, goToNextProgram, goToPreviousProgram, saveCurrentPosition, seekTo, skipBy, startPlayback]);
 
   useEffect(() => {
     if (durationSeconds <= 0) {
@@ -1037,7 +1074,11 @@ export function AudioPlayer({
               saveCurrentPosition();
               setTransport((current) => (current === "ended" ? current : "paused"));
             }}
-            onPlay={() => {setAudioError("");setTransport("playing");}}
+            onPlay={(event) => {
+              if (!event.currentTarget.paused) pausePreviews();
+              setAudioError("");
+              setTransport("playing");
+            }}
             onLoadedMetadata={(event) => {
               const audio = event.currentTarget;
               const nextDuration = Number.isFinite(audio.duration) ? audio.duration : 0;

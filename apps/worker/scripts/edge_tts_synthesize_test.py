@@ -13,6 +13,7 @@ from edge_tts_synthesize import (
     DEFAULT_PITCH,
     DEFAULT_RATE,
     DEFAULT_VOLUME,
+    MAX_SEGMENT_CHARS,
     load_payload_from_bytes,
     split_text_by_length,
     split_segment_for_retry,
@@ -88,6 +89,25 @@ class SplitSegmentForRetryTests(unittest.TestCase):
 
 
 class SplitSegmentForRetryLengthFallbackTests(unittest.TestCase):
+    def test_caps_normalized_text_without_detaching_numbers_or_punctuation(self):
+        for token in ["1，250%", "12,500.30％", "12：30", "-3.5%"]:
+            for offset in range(len(token) + 1):
+                with self.subTest(token=token, offset=offset):
+                    text = "甲" * (MAX_SEGMENT_CHARS - offset) + token + "。下一句！"
+                    parts = split_segment_for_retry(text)
+                    self.assertTrue(any(token in part for part in parts))
+                    self.assertEqual("".join(parts), text)
+                    self.assertTrue(all(len(p) <= MAX_SEGMENT_CHARS for p in parts))
+                    self.assertEqual(split_segment_for_retry(token + "。"), [token + "。"])
+        parts = split_segment_for_retry("甲" * MAX_SEGMENT_CHARS + "。")
+        self.assertEqual(parts[-1], "甲。")
+
+    def test_keeps_spaces_between_short_sentences_and_caps_mixed_lengths(self):
+        for text in ("先读。 等一下！再读。", "开场。" + "甲" * 260 + "。 收尾！"):
+            parts = split_segment_for_retry(text)
+            self.assertEqual("".join(parts), text)
+            self.assertTrue(all(0 < len(p) <= MAX_SEGMENT_CHARS for p in parts))
+
     def test_falls_back_to_length_chunks_when_no_punctuation_exists(self) -> None:
         parts = split_segment_for_retry("A" * 260)
 
@@ -124,6 +144,20 @@ class FakeEdgeTts:
 class SynthesizeSegmentTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         FakeCommunicate.calls = []
+
+    async def test_retry_after_normalization_preserves_all_speech_in_bounded_chunks(self):
+        async def reject_long(communicator, path):
+            text = communicator.kwargs["text"]
+            if len(text) > MAX_SEGMENT_CHARS:
+                raise RuntimeError("test length limit")
+            Path(path).write_bytes(text.encode())
+
+        raw = {"text": "甲" * 260, "voice": "fixture", "output": "demo.mp3"}
+        payload = load_payload_from_bytes(json.dumps(raw).encode())
+        with tempfile.TemporaryDirectory() as tmp, patch.object(FakeCommunicate, "save", reject_long):
+            audio = await synthesize_segment(FakeEdgeTts, "fixture", payload["segments"][0], Path(tmp))
+        self.assertEqual(audio.decode(), raw["text"] + "。")
+        self.assertEqual([len(c["text"]) for c in FakeCommunicate.calls], [261] * 3 + [120, 120, 21])
 
     async def test_retries_without_boundary_before_failing(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir_name:

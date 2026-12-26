@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { auditionText } from "@obsidian-radio/core/src/audition";
 import { isDirection, type Direction } from "@obsidian-radio/core/src/direction";
 import { isFfmpegAvailable } from "@obsidian-radio/worker/src/tts/audio-post";
-import { createConfiguredSynthesizer } from "@obsidian-radio/worker/src/worker";
+import { buildSynthesisSegments, createConfiguredSynthesizer } from "@obsidian-radio/worker/src/worker";
 import { resolveTtsProvider } from "../runtime";
 import type { AppContext } from "../app";
 import { getChineseVoiceById } from "../voices";
@@ -28,13 +28,14 @@ export const registerMediaRoutes = async (app: FastifyInstance, context: AppCont
   const pending = new Map<string, Promise<void>>();
   const previewText = "早上好，欢迎收听黑曜石电台。你有没有过这样的经历？走了无数次的路，今天，忽然听见了鸟叫。停一下，听听看。原来，生活里最动人的细节，一直都在。好，戴上耳机，咱们出发！";
 
-  async function renderPreview(id: string, voice: string, destination: string, text=previewText, direction?:Direction) {
+  async function renderPreview(id: string, voice: string, destination: string, director: boolean, direction?:Direction) {
+    const text = director ? auditionText : previewText;
     const programId = `${id}-${randomUUID()}`;
     const temporary = join(context.storageRoot, "audio", `${programId}.mp3`);
     try {
       const result = await createConfiguredSynthesizer({ storageRoot: context.storageRoot })({
         programId, voice, title: "试听", summary: text, direction,
-        scriptText: text, segments: [{ text }]
+        scriptText: text, segments: director && !direction ? buildSynthesisSegments(text) : [{ text }]
       });
       // Keep the verification result across cache hits and API restarts.
       // Publish the audio last, so it cannot be served before its notice.
@@ -63,13 +64,13 @@ export const registerMediaRoutes = async (app: FastifyInstance, context: AppCont
       return reply.code(403).send({ message:"语音服务已变更，请刷新后再确认试听。" });
     if (audition || provider === "deepseek") {
       const lite = audition && provider === "edge" && payload.direction && !isFfmpegAvailable(process.env.FFMPEG_BIN?.trim() || "ffmpeg");
-      const id = audition ? `preview-director-v2-${provider}-${voice.id}-${payload.direction ?? "plain"}${lite ? "-lite" : ""}` : `preview-radio-v2-${voice.id}`;
+      const id = audition ? `preview-director-v3-${provider}-${voice.id}-${payload.direction ?? "plain"}${lite ? "-lite" : ""}` : `preview-radio-v2-${voice.id}`;
       const path = join(context.storageRoot, "audio", `${id}.mp3`);
       if (!existsSync(path)) {
         if (provider === "deepseek" && !process.env.DEEPSEEK_API_KEY?.trim()) {
           return reply.code(503).send({ message: "尚未配置 DeepSeek 密钥。" });
         }
-        const task = pending.get(id) ?? renderPreview(id, voice.id, path, audition ? auditionText : previewText, payload.direction)
+        const task = pending.get(id) ?? renderPreview(id, voice.id, path, audition, payload.direction)
           .finally(() => pending.delete(id));
         pending.set(id, task);
         try {

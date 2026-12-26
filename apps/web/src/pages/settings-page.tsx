@@ -284,12 +284,7 @@ export function SettingsPage() {
               <div className="settings-voices__preview" aria-live="polite">
                 <strong>试听音频</strong>
                 <span>{usesDeepSeek ? previewLabel : previewAudioUrl.split("/").pop()}</span>
-                <audio key={previewAudioUrl} controls autoPlay={usesDeepSeek} src={previewAudioUrl}
-                  onPlay={(event) => {
-                    for (const audio of document.querySelectorAll("audio")) {
-                      if (audio !== event.currentTarget && !audio.paused) audio.pause();
-                    }
-                  }} />
+                <audio data-radio-preview="" key={previewAudioUrl} controls autoPlay={usesDeepSeek} src={previewAudioUrl} />
               </div>
             ) : null}
             {previewError ? (

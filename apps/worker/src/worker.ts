@@ -392,9 +392,12 @@ const isEmphasisSegment = (text: string) =>
 
 const isHeadingLikeSegment = (text: string) => headingSignalPattern.test(text.trim());
 
-const buildSynthesisSegments = (transcript: PersistedTranscript): SynthesisSegment[] =>
-  transcript.segments.map((segment, index) => {
-    const text = ensureTerminalPunctuation(segment.spokenText.trim());
+export const buildSynthesisSegments = (source: string | PersistedTranscript): SynthesisSegment[] => {
+  const lines = typeof source === "string"
+    ? splitTranscriptSegments(source)
+    : source.segments.map(segment => segment.spokenText);
+  return lines.map((line, index) => {
+    const text = ensureTerminalPunctuation(line.trim());
     const isOpening = index === 0 && text.startsWith("今天这期");
 
     if (isOpening) {
@@ -431,6 +434,7 @@ const buildSynthesisSegments = (transcript: PersistedTranscript): SynthesisSegme
       volume: "+0%"
     };
   });
+};
 
 export const defaultStorageRoot = fileURLToPath(
   new URL("../../../data/storage", import.meta.url)
@@ -591,8 +595,12 @@ export const createDeepSeekSynthesizer = ({
       `[worker] deepseek tts: ${rendered.batchCount} 批 / ${rendered.pcmBytes} bytes PCM → ${outputPath}`
     );
 
+    const fallback = [
+      rendered.fallback,
+      cues?.some(c => c.turnMerged) && "长段中的转折保留分段，未单独调整语速、力度与停顿"
+    ].filter(Boolean).join(" · ");
     return {
-      ...(rendered.fallback ? {fallback:rendered.fallback} : {}),
+      ...(fallback ? {fallback} : {}),
       audioUrl: `/media/audio/${programId}.mp3`
     };
   };

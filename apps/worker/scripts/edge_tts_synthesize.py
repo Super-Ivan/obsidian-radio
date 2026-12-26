@@ -185,60 +185,40 @@ async def synthesize_segment(
 
 
 def split_segment_for_retry(text: str) -> list[str]:
-    sentence_parts = [
-        part.strip()
-        for part in re.split(r"(?<=[。！？!?；;：:])\s*", text)
-        if part.strip()
-    ]
+    # A normalized segment already ends in punctuation. Looking for the
+    # first stop *after* the limit can return the original failed request.
+    if len(text) > MAX_SEGMENT_CHARS:
+        return split_text_by_length(text, MAX_SEGMENT_CHARS)
 
-    if len(sentence_parts) > 1:
-        return sentence_parts
-
-    clause_parts = [
-        part.strip()
-        for part in re.split(r"(?<=[，,])\s*", text)
-        if part.strip()
-    ]
-
-    if len(clause_parts) > 1:
-        return clause_parts
-
-    hard_chunks = split_text_by_length(text, MAX_SEGMENT_CHARS)
-
-    if len(hard_chunks) > 1:
-        return hard_chunks
-
+    for pattern in (r"(?<=[。！？!?；;：:])", r"(?<=[，,])"):
+        parts = [part for part in re.split(pattern + r"(?!(?<=\d[，,：:])\d)", text) if part.strip()]
+        if len(parts) > 1:
+            return parts
     return [text]
 
 
 def split_text_by_length(text: str, max_chars: int) -> list[str]:
-    normalized = text.strip()
-
-    if len(normalized) <= max_chars:
-        return [normalized]
-
+    if max_chars < 1:
+        raise ValueError("max_chars must be positive")
+    # Prefer pauses within the budget. Protect grouped numbers and keep
+    # terminal punctuation with the preceding word on a hard cut.
+    protected = {
+        pos
+        for number in re.finditer(r"[+\-−]?\d+(?:[，,.．:：]\d+)*[%％]?", text)
+        for pos in range(number.start() + 1, number.end())
+    }
     chunks: list[str] = []
-    current = ""
-    soft_break_chars = set("，,、；;：:。！？?! ")
-
-    for char in normalized:
-        current += char
-
-        if len(current) >= max_chars and char in soft_break_chars:
-            chunk = current.strip()
-            if chunk:
-                chunks.append(chunk)
-            current = ""
-
-    remainder = current.strip()
-    if remainder:
-        while len(remainder) > max_chars:
-            chunks.append(remainder[:max_chars].strip())
-            remainder = remainder[max_chars:].strip()
-        if remainder:
-            chunks.append(remainder)
-
-    return [chunk for chunk in chunks if chunk]
+    marks = "，,、；;：:。！？?!"
+    start = 0
+    while start + max_chars < len(text):
+        limit = start + max_chars
+        valid = [i for i in range(limit, start, -1) if i not in protected and text[i] not in marks]
+        end = next((i for i in valid if text[i - 1] in marks or text[i - 1].isspace()),
+                   valid[0] if valid else limit)
+        chunks.append(text[start:end])
+        start = end
+    chunks.append(text[start:])
+    return [chunk for chunk in chunks if chunk.strip()]
 
 
 async def synthesize(payload: dict[str, Any]) -> None:

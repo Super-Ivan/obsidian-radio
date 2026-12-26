@@ -12,7 +12,43 @@ import {trimJoinPadding,createSpawnFfmpegRunner,isFfmpegAvailable} from "./audio
 import {createDeepSeekSynthesizer,runGenerationCycle} from "../worker";
 
 const scriptText="你知道吗？\n2026年，RSS 阅读量提升了 3.5%。\n给自己留一分钟。";
+const longStory=auditionText+"\n\n"+"他走出房间。".repeat(300)+"\n\n完。";
 describe("direction",()=>{
+  it.each(["story","brief","calm"] as const)("keeps grouped numbers and punctuation intact in %s", mode=>{
+    const raw="甲".repeat(70)+"1，250%"+"乙".repeat(130);
+    const cues=planDirection(raw,mode);
+    expect(cues.some(c=>c.text.includes("1，250%"))).toBe(true);
+    expect(cues.map(c=>c.text).join("")).toBe(raw);
+    for(const mark of ["，",",","、","：","；","。”"]){
+      expect(planDirection("开场。\n到达"+mark+"\n发现白板。\n结束",mode)[1].text)
+        .toBe("到达"+mark+"发现白板。");
+    }
+  });
+
+  it.each(["story","brief","calm"] as const)("weights body controls and flags only merged reversals in %s", mode=>{
+    const plan=planDirection(longStory,mode);
+    const batches=directedBatches(longStory,mode);
+    expect(batches).toHaveLength(3);
+    expect(batches[0]).toEqual(plan[0]);
+    expect(batches[2]).toEqual(plan.at(-1));
+    expect(batches[1]).toMatchObject({
+      text:plan.slice(1,-1).map(c=>c.text).join("\n\n"),
+      rate:({story:"+0%",brief:"+5%",calm:"-5%"})[mode],
+      volume:"+0%",
+      pauseMs:plan.at(-2)!.pauseMs
+    });
+    expect(batches[1].turn).toBeUndefined();
+    expect(Boolean(batches[1].turnMerged)).toBe(mode==="story");
+  });
+
+  it("keeps the short turn when the next paragraph made it longer than 72 characters",()=>{
+    const pivot = "不过，等我把这些声音都录完了，巷子里却突然安静了下来。";
+    const copy = ["开场。",pivot,"我抬头看了一眼。".repeat(7),"明天见。"];
+    const plan = planDirection(copy.join("\n\n"),"story");
+    expect(plan[1]).toMatchObject({text:pivot,turn:true,pauseMs:620});
+    expect(plan.map(c=>c.text).join("")).toBe(copy.join(""));
+  });
+
   it("separates the rain reversal and spends at most one extra body request",()=>{
     const plan=planDirection(auditionText,"story");
     expect(plan).toHaveLength(4);
@@ -80,6 +116,7 @@ describe("direction",()=>{
     const storageRoot=mkdtempSync(join(tmpdir(),"direction-"));
     const calls:string[]=[];
     const filters:string[]=[];
+    let failMeasurement=false;
     const run=createSpawnFfmpegRunner();
     const mock=new Int16Array(24000);
     for(let i=0;i<mock.length;i++)mock[i]=Math.round(2000*Math.sin(i*.05));
@@ -91,7 +128,11 @@ describe("direction",()=>{
           calls.push(req.body);
           return {ok:true,status:200,arrayBuffer:async()=>mock.buffer};
         },
-        ffmpegRunner:async args=>{filters.push(args.join(" "));return run(args)}
+        ffmpegRunner:async args=>{
+          filters.push(args.join(" "));
+          if(failMeasurement && args.some(arg=>arg.includes("ebur128")))throw Error("fixture");
+          return run(args);
+        }
       });
       await speak({scriptText,title:"练习",summary:"",voice:"stella",direction:"story",segments:[{text:scriptText}],programId:"demo"});
       expect(calls).toHaveLength(3);
@@ -100,6 +141,13 @@ describe("direction",()=>{
       expect(filters.join(" ")).toContain("volume=0.97");
       expect(filters.join(" ")).toContain("loudnorm=");
       expect(readFileSync(join(storageRoot,"audio/demo.mp3")).length).toBeGreaterThan(50000);
+      failMeasurement=true;
+      calls.length=0;
+      const result=await speak({scriptText:longStory,title:"练习",summary:"",voice:"stella",direction:"story",
+        segments:[{text:longStory}],programId:"long"});
+      expect(calls).toHaveLength(3);
+      expect(result.fallback).toContain("响度复测失败");
+      expect(result.fallback).toContain("转折保留分段");
     }finally{rmSync(storageRoot,{recursive:true,force:true})}
   });
 });

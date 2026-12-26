@@ -29,7 +29,8 @@ export function planDirection(text: string, direction: Direction): Cue[] {
     const sentences = paragraph.trim().match(/[^。！？!?]+[。！？!?]*[”’」』]*|[。！？!?]+/gu) ?? [];
     let chunk = "";
     for (const sentence of sentences) {
-      const parts = sentence.length > 180 ? sentence.split(/(?<=[，；、])/u) : [sentence];
+      // Keep grouped numbers intact until pronunciation() has seen both sides.
+      const parts = sentence.length > 180 ? sentence.split(/(?<=[，；、])(?!(?<=\p{N}，)\p{N})/u) : [sentence];
       for (const part of parts) {
         if (chunk && chunk.length + part.length > 120) {
           pieces.push({text:chunk.trim(),end:false});
@@ -51,7 +52,7 @@ export function planDirection(text: string, direction: Direction): Cue[] {
     if (!piece.text) continue;
     const last = grouped.at(-1);
     if (grouped.length>1 && i<pieces.length-1 && last && last.text.length<38 && last.text.length+piece.text.length<112) {
-      const join = last.end && !/[。？！!?；]$/.test(last.text) ? "，" : "";
+      const join = last.end && !/[，,、。？！!?；;：:…][”’」』]*$/u.test(last.text) ? "，" : "";
       last.text += join + piece.text;
       last.end = piece.end;
     } else grouped.push(piece);
@@ -65,6 +66,16 @@ export function planDirection(text: string, direction: Direction): Cue[] {
       const pivot=/(?:^|(?<=[。！？!?]))\s*(?:不过|然而|可是|但是|没想到|直到这时)[，,]/u.exec(part.text);
       if (!pivot) continue;
       const line=part.text.slice(pivot.index).trim();
+      // A short standalone reversal may have absorbed the next paragraph.
+      // Recover just its first sentence and spend at most one extra cue.
+      if (line.length>72 && pivot.index===0) {
+        const first = /^[^。！？!?]+[。！？!?]+[”’」』]*/u.exec(line)?.[0];
+        if (first && first.length>=7 && first.length<=72) {
+          grouped.splice(i,1,{text:first,end:true},{text:line.slice(first.length).trim(),end:part.end});
+          turn=i;
+          break;
+        }
+      }
       if (line.length<7 || line.length>72) continue;
       const lead=part.text.slice(0,pivot.index).trim();
       if (lead) grouped.splice(i,1,{text:lead,end:true},{text:line,end:part.end});

@@ -66,8 +66,7 @@ export function VoiceDirector({voice,voices,provider,value,onChange,onVoice,disa
     <button type="button" className="director-listen" disabled={!voice} onClick={()=>void listen()}>
       {busy?"正在准备试听…":"试听"+presets.find(([id])=>id===value)?.[1]+" · "+(deep?"DeepSeek":"Edge")}
     </button>
-    {current?.url&&<audio aria-label="短稿试听" controls autoPlay src={current.url}
-      onPlay={event=>{for(const audio of document.querySelectorAll("audio"))if(audio!==event.currentTarget&&!audio.paused)audio.pause()}}
+    {current?.url&&<audio data-radio-preview="" aria-label="短稿试听" controls autoPlay src={current.url}
       onError={()=>setClip({key,notice:"试听音频无法播放，请重新试听。"})}/>}
     {current?.notice&&<p role="status">{current.notice}</p>}
   </fieldset>;

@@ -31,10 +31,42 @@ function mount() {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("mobile listening", () => {
+  it("interrupts only the radio's own speech or audition and ignores a late speech callback", () => {
+    const cancel = vi.fn();
+    const speak = vi.fn();
+    vi.stubGlobal("speechSynthesis", { speak, cancel });
+    vi.stubGlobal("SpeechSynthesisUtterance", class {});
+    const { container } = render(<>
+      <audio data-radio-preview="" />
+      <audio />
+      <AudioPlayer program={{ ...first, audioUrl: null }} programs={queue}
+        autoplayRequest={null} onSelectProgram={vi.fn()} />
+    </>);
+    const [preview, unrelated] = container.querySelectorAll("audio");
+    for (const audio of [preview, unrelated]) {
+      vi.spyOn(audio, "paused", "get").mockReturnValue(false);
+      vi.spyOn(audio, "pause").mockImplementation(() => {});
+    }
+    fireEvent.click(screen.getByRole("button", { name: "播放预听" }));
+    expect(preview.pause).toHaveBeenCalledOnce();
+    expect(speak).toHaveBeenCalledOnce();
+    const staleEnd = speak.mock.calls[0][0].onend;
+    fireEvent.play(unrelated);
+    expect(cancel).not.toHaveBeenCalled();
+    fireEvent.play(preview);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(preview.pause).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "播放预听" }));
+    act(() => staleEnd());
+    expect(screen.getByRole("button", { name: "暂停预听" })).toBeVisible();
+    expect(unrelated.pause).not.toHaveBeenCalled();
+  });
+
   it("keeps a saved position through a timeupdate before metadata and shows compact resume time", () => {
     savePlayerState(updateProgramPosition({ ...createDefaultPlayerState(), ui: { compact: true } }, first.id, 63, 200));
     const { audio } = mount();

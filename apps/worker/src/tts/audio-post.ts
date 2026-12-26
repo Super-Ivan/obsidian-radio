@@ -265,7 +265,11 @@ const buildEncodeFilters = (
     COMPRESSOR_FILTER,
     LIMITER_FILTER,
     buildLoudnormFilter(measurement),
-    `aresample=${OUTPUT_SAMPLE_RATE}`
+    `aresample=${OUTPUT_SAMPLE_RATE}`,
+    // MP3 can overshoot after resampling. Reserve headroom on isolated peaks,
+    // not the whole programme. Flush the 3 ms lookahead on older FFmpeg too.
+    `apad=pad_len=${Math.ceil(OUTPUT_SAMPLE_RATE * 0.003)}`,
+    "alimiter=limit=0.74:attack=3:release=20:level=disabled"
   ].join(",");
 
 /** pass2：把 pass1 的测量值喂回 loudnorm，并一次性编码成目标格式。 */
@@ -361,6 +365,8 @@ export type RenderProgramAudioResult = {
   outputPath: string;
   batchCount: number;
   pcmBytes: number;
+  /** Start of each directed cue after tempo changes, trimming and inserted pauses. */
+  cueStartsMs?: number[];
   measurement: LoudnormMeasurement | null;
   loudness: LoudnessReport | null;
   fallback?: string;
@@ -390,8 +396,10 @@ export const renderProgramAudio = async ({
   const workDir = mkdtempSync(join(tmpdir(), "obsidian-radio-audio-"));
   const pcmPath = join(workDir, "program.pcm");
 
+  const cueStartsMs: number[] = [];
   try {
     if (cues) {
+      let samples = 0;
       const dry = join(workDir,"dry.pcm");
       const wet = join(workDir,"wet.pcm");
       for (const [index,cue] of cues.entries()) {
@@ -404,8 +412,12 @@ export const renderProgramAudio = async ({
         const audio = readFileSync(wet);
         if (!audio.length) throw Error("声音导演未取得有效音频");
         // Avoid retaining a second complete PCM track in memory for long articles.
-        appendFileSync(pcmPath, cue.pauseMs ? trimJoinPadding(audio, sampleRate) : audio);
-        if (cue.pauseMs) appendFileSync(pcmPath, Buffer.alloc(2 * Math.round(cue.pauseMs * sampleRate / 1000)));
+        const speech = cue.pauseMs ? trimJoinPadding(audio, sampleRate) : audio;
+        const pause = Math.round(cue.pauseMs * sampleRate / 1000);
+        cueStartsMs.push(Math.round(samples * 1000 / sampleRate));
+        appendFileSync(pcmPath, speech);
+        if (pause) appendFileSync(pcmPath, Buffer.alloc(PCM_BYTES_PER_SAMPLE * pause));
+        samples += speech.length / PCM_BYTES_PER_SAMPLE + pause;
       }
     } else if (pcmChunks.length === 1) {
       writeFileSync(pcmPath, pcmChunks[0]);
@@ -475,6 +487,7 @@ export const renderProgramAudio = async ({
       ...(notices.length ? {fallback:notices.join(" · ")} : {}),
       batchCount: pcmChunks.length,
       pcmBytes,
+      ...(cues ? {cueStartsMs} : {}),
       measurement,
       loudness
     };

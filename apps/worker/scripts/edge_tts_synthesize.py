@@ -2,6 +2,8 @@ import asyncio
 import json
 import re
 import sys
+import subprocess
+import os
 import tempfile
 import uuid
 from pathlib import Path
@@ -97,6 +99,8 @@ def load_payload_from_bytes(raw: bytes) -> dict[str, Any]:
         "output": output,
         "voice": voice,
         "segments": segments,
+        "pcm": payload.get("pcm") is True,
+        "pauses": [s.get("pauseMs", 0) for s in raw_segments or []],
     }
 
 
@@ -145,6 +149,8 @@ async def synthesize_segment(
             await communicator.save(str(temp_segment_path))
             audio_bytes = temp_segment_path.read_bytes()
             temp_segment_path.unlink(missing_ok=True)
+            if attempt["rate"] != segment["rate"] or attempt["volume"] != segment["volume"]:
+                print("edge-default-controls", flush=True)
             return audio_bytes
         except Exception as exc:
             attempt_errors.append(f"{type(exc).__name__}: {exc}")
@@ -157,6 +163,7 @@ async def synthesize_segment(
     if len(child_segments) <= 1:
         raise RuntimeError(" ; ".join(attempt_errors))
 
+    print("edge-default-controls", flush=True)
     audio_chunks = []
 
     for child_text in child_segments:
@@ -250,11 +257,32 @@ async def synthesize(payload: dict[str, Any]) -> None:
         temp_dir = Path(temp_dir_name)
 
         with output_path.open("wb") as output_file:
-            for segment in payload["segments"]:
+            for index, segment in enumerate(payload["segments"]):
                 audio_bytes = await synthesize_segment(
                     edge_tts, payload["voice"], segment, temp_dir
                 )
-                output_file.write(audio_bytes)
+                if payload.get("pcm"):
+                    # Decode each response before joining. Silence is in 24 kHz mono samples.
+                    decoded = subprocess.run(
+                        [os.getenv("FFMPEG_BIN") or "ffmpeg", "-v", "error", "-f", "mp3",
+                         "-i", "pipe:0", "-ar", "24000", "-ac", "1", "-f", "s16le", "pipe:1"],
+                        input=audio_bytes, capture_output=True, check=True, timeout=90,
+                    ).stdout
+                    if not decoded:
+                        raise RuntimeError("No decoded Edge audio")
+                    pause = payload["pauses"][index] if payload["pauses"] else 0
+                    if pause:
+                        # Match trimJoinPadding in audio-post.ts for 24 kHz mono.
+                        end = len(decoded)
+                        while end >= 2 and abs(int.from_bytes(decoded[end-2:end], "little", signed=True)) <= 16:
+                            end -= 2
+                        if end:
+                            decoded = decoded[:end + 5760]
+                    output_file.write(decoded)
+                    if isinstance(pause, int) and 0 < pause <= 1000:
+                        output_file.write(bytes(48 * pause))
+                else:
+                    output_file.write(audio_bytes)
 
 
 if __name__ == "__main__":

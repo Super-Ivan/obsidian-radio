@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { rename, rm } from "node:fs/promises";
+import { readFile, writeFile, rename, rm } from "node:fs/promises";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
 import type { FastifyInstance } from "fastify";
 
-import { createDeepSeekSynthesizer } from "@obsidian-radio/worker/src/worker";
+import { auditionText } from "@obsidian-radio/core/src/audition";
+import { isDirection, type Direction } from "@obsidian-radio/core/src/direction";
+import { isFfmpegAvailable } from "@obsidian-radio/worker/src/tts/audio-post";
+import { createConfiguredSynthesizer } from "@obsidian-radio/worker/src/worker";
 import { resolveTtsProvider } from "../runtime";
 import type { AppContext } from "../app";
 import { getChineseVoiceById } from "../voices";
@@ -16,20 +19,27 @@ type MediaParams = {
 
 type VoicePreviewPayload = {
   voiceId?: string;
+  sample?: string;
+  direction?: Direction;
+  consent?: string;
 };
 
 export const registerMediaRoutes = async (app: FastifyInstance, context: AppContext) => {
   const pending = new Map<string, Promise<void>>();
   const previewText = "早上好，欢迎收听黑曜石电台。你有没有过这样的经历？走了无数次的路，今天，忽然听见了鸟叫。停一下，听听看。原来，生活里最动人的细节，一直都在。好，戴上耳机，咱们出发！";
 
-  async function renderPreview(id: string, voice: string, destination: string) {
+  async function renderPreview(id: string, voice: string, destination: string, text=previewText, direction?:Direction) {
     const programId = `${id}-${randomUUID()}`;
     const temporary = join(context.storageRoot, "audio", `${programId}.mp3`);
     try {
-      await createDeepSeekSynthesizer({ storageRoot: context.storageRoot })({
-        programId, voice, title: "试听", summary: previewText,
-        scriptText: previewText, segments: [{ text: previewText }]
+      const result = await createConfiguredSynthesizer({ storageRoot: context.storageRoot })({
+        programId, voice, title: "试听", summary: text, direction,
+        scriptText: text, segments: [{ text }]
       });
+      // Keep the verification result across cache hits and API restarts.
+      // Publish the audio last, so it cannot be served before its notice.
+      if (result.fallback) await writeFile(destination+".notice",result.fallback,"utf8");
+      else await rm(destination+".notice",{force:true});
       await rename(temporary, destination);
     } finally {
       await rm(temporary, { force: true });
@@ -44,23 +54,33 @@ export const registerMediaRoutes = async (app: FastifyInstance, context: AppCont
       return reply.code(400).send({ message: "不支持的中文声音" });
     }
 
-    if (resolveTtsProvider() === "deepseek") {
-      const id = `preview-radio-v1-${voice.id}`;
+    const provider = resolveTtsProvider();
+    const audition = payload.sample === "director";
+    if ((payload.sample !== undefined && !audition) ||
+        (payload.direction !== undefined && (!audition || !isDirection(payload.direction))))
+      return reply.code(400).send({ message:"试听预设无效。" });
+    if (audition && payload.consent !== provider)
+      return reply.code(403).send({ message:"语音服务已变更，请刷新后再确认试听。" });
+    if (audition || provider === "deepseek") {
+      const lite = audition && provider === "edge" && payload.direction && !isFfmpegAvailable(process.env.FFMPEG_BIN?.trim() || "ffmpeg");
+      const id = audition ? `preview-director-v2-${provider}-${voice.id}-${payload.direction ?? "plain"}${lite ? "-lite" : ""}` : `preview-radio-v2-${voice.id}`;
       const path = join(context.storageRoot, "audio", `${id}.mp3`);
       if (!existsSync(path)) {
-        if (!process.env.DEEPSEEK_API_KEY?.trim()) {
+        if (provider === "deepseek" && !process.env.DEEPSEEK_API_KEY?.trim()) {
           return reply.code(503).send({ message: "尚未配置 DeepSeek 密钥。" });
         }
-        const task = pending.get(id) ?? renderPreview(id, voice.id, path)
+        const task = pending.get(id) ?? renderPreview(id, voice.id, path, audition ? auditionText : previewText, payload.direction)
           .finally(() => pending.delete(id));
         pending.set(id, task);
         try {
           await task;
         } catch {
-          return reply.code(502).send({ message: "试听合成失败，请检查 DeepSeek 服务、余额和音频编码环境。" });
+          return reply.code(502).send({ message: "试听合成失败，请检查语音服务与音频编码环境。未加入制作队列。" });
         }
       }
-      return { audioUrl: `/media/audio/${id}.mp3` };
+      const fallback = await readFile(path+".notice","utf8").catch((error: NodeJS.ErrnoException) =>
+        error.code==="ENOENT" ? (lite ? "缺少 FFmpeg，仅应用读音与原生节奏。" : "") : "无法读取响度核验结果，请试听确认。");
+      return { audioUrl: `/media/audio/${id}.mp3`, ...(fallback ? {fallback} : {}) };
     }
 
     const filename = `preview-${voice.id}.mp3`;

@@ -17,6 +17,7 @@ export type ProgramPosition = {
 };
 
 export type PersistedPlayerState = {
+  autoplayNext?: boolean;
   rate: number;
   volume: number;
   ui: { compact: boolean };
@@ -137,6 +138,7 @@ export function normalizePlayerState(
   const candidate = value as Partial<PersistedPlayerState>;
 
   return {
+    ...(typeof candidate.autoplayNext === "boolean" ? { autoplayNext: candidate.autoplayNext } : {}),
     rate: parseRate(candidate.rate),
     volume: parseVolume(candidate.volume),
     ui: {

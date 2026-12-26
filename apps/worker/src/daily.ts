@@ -1,3 +1,4 @@
+import { resolveChineseVoice } from "@obsidian-radio/core/src/voice";
 import {describeSource,sha} from "@obsidian-radio/core/src/delivery";
 import { defaults, canSchedule, editorId, covers } from "@obsidian-radio/core/src/editor";
 import Database from "better-sqlite3";
@@ -294,7 +295,7 @@ export const queueDailyGenerationIfNeeded = async ({
 
   const settings = await repositories.settings.get(ownerId);
   const folders = resolveVaultScope(settings.eligibleFolders);
-  const effectiveSettings = { ...settings, eligibleFolders: folders };
+  const effectiveSettings = { ...settings, eligibleFolders: folders, defaultVoice: resolveChineseVoice(settings.defaultVoice) };
   const policy = repositories.preferences.get(ownerId, "editor", defaults);
   const [note] = selectVaultNoteSnapshots({
     vaultRoot,

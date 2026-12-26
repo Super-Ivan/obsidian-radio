@@ -29,6 +29,7 @@ export type SettingsResponse = {
 };
 
 export type GenerateRequest = {
+  direction?: "story" | "brief" | "calm";
   consent?: string;
   revision?: string;
   storyId?: string;
@@ -205,8 +206,12 @@ export const api = {
   uploadNote: (payload: { filename: string; content: string; contentType: string }) =>
     request<UploadResponse>("/uploads", { method: "POST", body: payload }),
 
+  audition: (voiceId:string, consent:TtsProvider, direction?:GenerateRequest["direction"]) =>
+    request<{audioUrl:string;fallback?:string}>("/media/voice-preview", {
+      method:"POST", body:{sample:"director",voiceId,consent,direction}
+    }),
   voicePreview: (voiceId: string) =>
-    request<{ audioUrl?: string; message?: string }>("/media/voice-preview", {
+    request<{ audioUrl?: string; message?: string; fallback?: string }>("/media/voice-preview", {
       method: "POST",
       body: { voiceId }
     })

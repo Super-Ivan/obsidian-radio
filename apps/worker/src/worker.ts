@@ -1,6 +1,10 @@
+import { resolveProgramVoice } from "@obsidian-radio/core/src/voice";
 import Database from "better-sqlite3";
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { isDirection,planDirection,type Direction } from "./tts/direction";
+import { directedBatches } from "./tts/directed-batches";
+import { tmpdir } from "node:os";
+import { mkdirSync,mkdtempSync,readFileSync,rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -20,7 +24,7 @@ import {
 } from "@obsidian-radio/core/src/index";
 import {
   DEFAULT_BATCH_SILENCE_MS,
-  assertFfmpegAvailable,
+  assertFfmpegAvailable, isFfmpegAvailable,
   renderProgramAudio,
   type FfmpegRunner
 } from "./tts/audio-post";
@@ -57,6 +61,7 @@ export type SynthesisSegment = {
 };
 
 type GenerationPayload = {
+  direction?: Direction;
   editor?: string;
   scheduledSource?: string;
   deliveryId?: string;
@@ -70,6 +75,7 @@ type GenerationPayload = {
 };
 
 export type SynthesizeProgramAudioInput = {
+  direction?: Direction;
   programId: string;
   title: string;
   summary: string;
@@ -79,6 +85,7 @@ export type SynthesizeProgramAudioInput = {
 };
 
 export type SynthesizeProgramAudioResult = {
+  fallback?: string;
   audioUrl: string;
 };
 
@@ -432,51 +439,69 @@ export const defaultStorageRoot = fileURLToPath(
 const resolveStorageRoot = (env: NodeJS.ProcessEnv = process.env): string =>
   env.OBSIDIAN_RADIO_STORAGE_ROOT ?? env.STORAGE_ROOT ?? defaultStorageRoot;
 
-const createEdgeTtsSynthesizer = (): SynthesizeProgramAudio => {
-  const storageRoot = resolveStorageRoot();
-  const pythonBin = process.env.EDGE_TTS_PYTHON_BIN ?? process.env.PYTHON_BIN ?? "python";
-  const defaultVoice = process.env.EDGE_TTS_VOICE ?? "zh-CN-YunyangNeural";
+const createEdgeTtsSynthesizer = ({
+  env=process.env, storageRoot=resolveStorageRoot(env), ffmpegBin=env.FFMPEG_BIN?.trim() || "ffmpeg"
+}: DeepSeekSynthesizerOptions): SynthesizeProgramAudio => {
+  const pythonBin = env.EDGE_TTS_PYTHON_BIN ?? env.PYTHON_BIN ?? "python";
+
   const helperPath = fileURLToPath(new URL("../scripts/edge_tts_synthesize.py", import.meta.url));
 
-  return async ({ programId, scriptText, segments, voice }) => {
+  return async ({ programId, scriptText, segments, voice, direction }) => {
+    const cues = isDirection(direction) ? planDirection(scriptText,direction) : undefined;
+    const pcm = !!cues && isFfmpegAvailable(ffmpegBin);
     const audioDir = join(storageRoot, "audio");
     const outputPath = join(audioDir, `${programId}.mp3`);
 
     mkdirSync(audioDir, { recursive: true });
 
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(pythonBin, ["-u", helperPath], {
-        stdio: ["pipe", "pipe", "pipe"]
-      });
-      let stderr = "";
+    const temp = pcm ? mkdtempSync(join(tmpdir(),"radio-edge-")) : undefined;
+    const raw = temp ? join(temp,"speech.pcm") : outputPath;
+    let reduced = false;
+    let warning:string|undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(pythonBin, ["-u", helperPath], {
+          env:{...process.env,FFMPEG_BIN:ffmpegBin},
+          stdio: ["pipe", "pipe", "pipe"]
+        });
+        let stderr = "";
 
-      child.stdout.on("data", () => {
-        // ignore helper stdout for now
-      });
-      child.stderr.on("data", (chunk: Buffer | string) => {
-        stderr += chunk.toString();
-      });
-      child.on("error", reject);
-      child.on("close", (code) => {
-        if (code === 0) {
-          resolve();
-          return;
-        }
+        child.stdout.on("data", () => { reduced = true; });
+        child.stderr.on("data", (chunk: Buffer | string) => {
+          stderr += chunk.toString();
+        });
+        child.on("error", reject);
+        child.on("close", (code) => {
+          if (code === 0) {
+            resolve();
+            return;
+          }
 
-        reject(new Error(stderr.trim() || `edge-tts exited with code ${code ?? "unknown"}`));
+          reject(new Error(stderr.trim() || `edge-tts exited with code ${code ?? "unknown"}`));
+        });
+        child.stdin.on("error",reject);
+        child.stdin.write(
+          JSON.stringify({
+            output: raw,
+            pcm,
+            text: scriptText,
+            voice: resolveProgramVoice(voice, env),
+            segments:cues??segments
+          })
+        );
+        child.stdin.end();
       });
-      child.stdin.write(
-        JSON.stringify({
-          output: outputPath,
-          text: scriptText,
-          voice: voice ?? defaultVoice,
-          segments
-        })
-      );
-      child.stdin.end();
-    });
 
+      if (pcm) warning=(await renderProgramAudio({pcmChunks:[readFileSync(raw)],outputPath,ffmpegBin})).fallback;
+    } finally {
+      if(temp) rmSync(temp,{recursive:true,force:true});
+    }
     return {
+      ...(cues && (reduced || !pcm || warning) ? {fallback:[
+        ...(warning ? [warning] : []),
+        ...(!pcm ? ["缺少 FFmpeg，未添加额外停顿或响度归一"] : []),
+        ...(reduced ? ["部分片段使用默认语速和音量"] : [])
+      ].join(" · ")} : {}),
       audioUrl: `/media/audio/${programId}.mp3`
     };
   };
@@ -493,8 +518,8 @@ export type DeepSeekSynthesizerOptions = {
 
 /**
  * DeepSeek TTS 产线（TTS_PROVIDER=deepseek）：
- * 分段文本 → 计费字符分批（≤9000）→ 逐批 PCM → 批间 800 ms → 一次 ffmpeg 编码。
- * 不做逐段 rate/pitch（DeepSeek 不支持调速），段落停顿交给模型 + 批次间静音。
+ * 常规分批保持 800 ms 间隔。导演模式在本地处理 PCM 的节奏、力度和停连。
+ * 不向 DeepSeek 发送 rate、pitch 等不支持的参数。
  */
 export const createDeepSeekSynthesizer = ({
   env = process.env,
@@ -504,10 +529,11 @@ export const createDeepSeekSynthesizer = ({
   fetchImpl,
   logger = (message) => console.warn(message)
 }: DeepSeekSynthesizerOptions = {}): SynthesizeProgramAudio => {
-  return async ({ programId, segments, voice }) => {
+  return async ({ programId, segments, voice, direction, scriptText }) => {
     const config = resolveDeepSeekTtsConfig({ env });
     if (voice === "stella" || voice === "tide") config.voiceId = voice;
-    const batches = splitIntoBatches(segments.map((segment) => segment.text));
+    const cues=isDirection(direction) ? directedBatches(scriptText,direction) : undefined;
+    const batches = cues?.map(cue=>cue.text) ?? splitIntoBatches(segments.map((segment) => segment.text));
 
     if (batches.length === 0) {
       throw new Error("播报稿为空，DeepSeek TTS 没有可合成的文本");
@@ -532,16 +558,10 @@ export const createDeepSeekSynthesizer = ({
           );
         }
 
-        if (
-          extracted.detectedChannels !== undefined &&
-          extracted.detectedChannels !== 1
-        ) {
-          logger(
-            `[worker] DeepSeek TTS 返回 ${extracted.detectedChannels} 声道（约定单声道），请复核`
-          );
+        if (detectedSampleRate !== undefined && detectedSampleRate !== (extracted.detectedSampleRate ?? 24000)) {
+          throw Error("分段采样率不一致，无法处理");
         }
-
-        detectedSampleRate = detectedSampleRate ?? extracted.detectedSampleRate;
+        detectedSampleRate = detectedSampleRate ?? extracted.detectedSampleRate ?? 24000;
         pcmChunks.push(extracted.pcm);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
@@ -558,6 +578,7 @@ export const createDeepSeekSynthesizer = ({
 
     const rendered = await renderProgramAudio({
       pcmChunks,
+      cues,
       outputPath,
       sampleRate: detectedSampleRate ?? 24_000,
       batchSilenceMs: DEFAULT_BATCH_SILENCE_MS,
@@ -571,6 +592,7 @@ export const createDeepSeekSynthesizer = ({
     );
 
     return {
+      ...(rendered.fallback ? {fallback:rendered.fallback} : {}),
       audioUrl: `/media/audio/${programId}.mp3`
     };
   };
@@ -583,7 +605,7 @@ export const createConfiguredSynthesizer = (
 
   return resolveTtsProvider(env) === "deepseek"
     ? createDeepSeekSynthesizer({ ...options, env })
-    : createEdgeTtsSynthesizer();
+    : createEdgeTtsSynthesizer(options);
 };
 
 export const defaultDbPath = fileURLToPath(
@@ -685,14 +707,17 @@ export const runGenerationCycle = async (
     if (payload.scheduledSource && !canSchedule(repositories.preferences.get(ownerId,"editor",defaults),payload.scheduledSource))
       throw Error("定时合成授权已撤销");
     const synthesize = options.synthesizeProgramAudio ?? createConfiguredSynthesizer();
+    const direction = isDirection(payload.direction) ? payload.direction : undefined;
     const audio = await synthesize({
       programId: payload.programId,
       title,
       summary,
       scriptText,
-      segments: buildSynthesisSegments(transcript),
+      ...(direction ? {direction} : {}),
+      segments: direction ? planDirection(scriptText,direction) : buildSynthesisSegments(transcript),
       voice: payload.voice
     });
+    if(audio.fallback) summary=audio.fallback+" · "+summary;
     const completed = await processQueuedJob(claimedJob);
     await repositories.generations.finish(completed, { summary, audioUrl: audio.audioUrl, transcript });
     return completed;

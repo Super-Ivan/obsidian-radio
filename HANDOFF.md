@@ -11,6 +11,20 @@
 | 浏览器状态不对 | [前端](apps/web/src/app.tsx) | 页面操作与服务端状态是否一致 |
 | 登录或来源失败 | [P4 入口](infra/p4/access/access.mjs) | 证书、来源、登录有效期和编排是否匹配 |
 
+## 声音导演和续听
+
+- 基础版「生成」由 [声音导演](apps/web/src/components/voice-director.tsx)选择预设。POST /generate 可选 direction 为 story、brief、calm，省略时兼容原流程。每篇独立任务携带预设，[生成路由](apps/api/src/routes/generate.ts)继续校验授权。上传草稿仅在浏览器内编辑，提交时发送修改后的内容。确认目录新版不会上传本地草稿。
+- POST /media/voice-preview 沿用旧版试听，导演试听另传 sample 为 director、voiceId、consent 和可选 direction。只使用内置短稿。缓存按版本、服务商、音色、预设及降级状态区分。换稿或改节奏策略时更新缓存版本。API 与 Worker 需同时升级，均需匹配 Python 合成脚本和 FFmpeg。
+- [节奏规划](packages/core/src/direction.ts)只处理送入语音合成的文本，保留节目原稿。Edge 逐段请求，DeepSeek 使用[受限分组](apps/worker/src/tts/directed-batches.ts)。已支持的读法限常见缩写、年份和部分百分数，生僻专名建议先在本次上传中手动核对。恢复原声时不传 direction。没有数据库迁移，若回退先处理在途任务。播放器新增可选连播偏好，旧版可忽略。
+- 依赖就绪后运行 `npm run build`、`npm run typecheck`、`npm test`、`python -B apps/worker/scripts/edge_tts_synthesize_test.py`。用装有 Chrome 和 Python Playwright 的环境运行 `python -B scripts/director-screen.py`，浏览器拦截请求并使用虚构响应，覆盖上传编辑、试听失败和入队。将 `.local/director-v2/screen-1100.png` 与 [README 截图](README-assets/director.png) 对照。Windows 离线样片见 README。不要把本机生成物、凭据、私人笔记加入版本库。
+
+### 第二轮验收要点
+
+- [读音规则](packages/core/src/pronunciation.ts)在不能确定含义时保留原文，例如带符号、千位分组、版本号和非标准日期。脚本内主动纠正与供应商最终发音需分开核对。
+- [音色解析](packages/core/src/voice.ts)供 API 与定时任务共用。切换到 Edge 后，旧 tide 或 stella 回退到当前配置的中文音色或云扬，保留原设置。合成入口还有一次服务商适配。
+- 编码前检查普通和导演路径的 WAV 结构、单声道 PCM16、采样率和长度。无头 PCM 按 24 kHz 单声道 PCM16 解释，无法凭字节识别所有偶数长度截断。复测警告随试听缓存的 .notice 文件一起保留，更新或清理缓存时需同步处理。试听文件名版本为 v2。
+- 同稿样片在本机 .local/director-v2。Windows 离线音色和真实 FFmpeg 使用导演计划，云端请求用替身，无法证明真实音色和听感。测试入口包括 [设备切换回归](apps/api/src/voice-switch.test.ts)、[导演试听](apps/api/src/director.test.ts)和[分段验证](apps/worker/src/tts/direction.test.ts)。回退需将 API、Worker、共用规则和 Web 同步还原，保留现有数据与子模块版本。
+
 ## 先跑这组检查
 
 用 Node.js 24。在根目录先执行不需要外部服务的入口回归。

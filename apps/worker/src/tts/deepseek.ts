@@ -217,43 +217,47 @@ export type PcmPayload = {
   detectedBitsPerSample?: number;
 };
 
-/**
- * 约定返回裸 PCM（24 kHz/16bit/单声道）。真实接口若带 44 字节 WAV 头，
- * 这里剥掉，避免把 "RIFF" 当采样数据送进 ffmpeg（会变成噪声/爆音）。
- */
+/** Accept mono PCM16 only. RIFF chunks can include odd-length metadata and padding. */
 export const extractPcmPayload = (payload: Buffer): PcmPayload => {
-  const isRiff =
-    payload.length >= 44 &&
-    payload.subarray(0, 4).toString("ascii") === "RIFF" &&
-    payload.subarray(8, 12).toString("ascii") === "WAVE";
+  const tag = (offset: number) => payload.toString("latin1", offset, offset + 4);
+  if (!payload.length || payload.length % 2) throw Error("PCM 数据为空或半个采样被截断");
+  if (!["RIFF","RIFX","RF64"].includes(tag(0)) && tag(8) !== "WAVE") return {pcm:payload};
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE" || payload.readUInt32LE(4) + 8 !== payload.length)
+    throw Error("WAV 头无效或响应被截断");
 
-  if (!isRiff) {
-    return { pcm: payload };
+  let rate: number | undefined;
+  let pcm: Buffer | undefined;
+  for (let pos=12; pos<payload.length;) {
+    const start=pos+8;
+    if (start>payload.length) throw Error("WAV 子块头被截断");
+    const size=payload.readUInt32LE(pos+4);
+    const end=start+size;
+    if (end>payload.length) throw Error("WAV 子块被截断");
+    if (tag(pos)==="fmt ") {
+      if (rate || size<16 || (size!==16 && (size!==18 || payload.readUInt16LE(start+16)!==0)))
+        throw Error("WAV 格式块不受支持");
+      const format=payload.readUInt16LE(start);
+      const channels=payload.readUInt16LE(start+2);
+      rate=payload.readUInt32LE(start+4);
+      if (format!==1 || channels!==1 || payload.readUInt16LE(start+14)!==16)
+        throw Error("WAV 必须为单声道 16 位 PCM");
+      if (rate<8000 || rate>192000 || payload.readUInt32LE(start+8)!==rate*2 ||
+          payload.readUInt16LE(start+12)!==2) throw Error("WAV 采样率或对齐信息无效");
+    } else if (tag(pos)==="data") {
+      if (!rate || pcm || !size || size%2) throw Error("WAV 音频数据块无效");
+      pcm=payload.subarray(start,end);
+    }
+    pos=end+size%2;
   }
-
-  const detectedChannels = payload.readUInt16LE(22);
-  const detectedSampleRate = payload.readUInt32LE(24);
-  const detectedBitsPerSample = payload.readUInt16LE(34);
-  const dataOffset = payload.indexOf("data", 12, "ascii");
-
-  if (dataOffset < 0 || dataOffset + 8 > payload.length) {
-    return { pcm: payload, detectedSampleRate, detectedChannels, detectedBitsPerSample };
-  }
-
-  const dataLength = payload.readUInt32LE(dataOffset + 4);
-
-  return {
-    pcm: payload.subarray(dataOffset + 8, dataOffset + 8 + dataLength),
-    detectedSampleRate,
-    detectedChannels,
-    detectedBitsPerSample
-  };
+  if (!rate || !pcm) throw Error("WAV 缺少格式或数据块");
+  return {pcm, detectedSampleRate:rate, detectedChannels:1, detectedBitsPerSample:16};
 };
 
 export type FetchResponseLike = {
   ok: boolean;
   status: number;
   arrayBuffer: () => Promise<ArrayBuffer>;
+  headers?: { get(name: string): string | null };
   text?: () => Promise<string>;
 };
 
@@ -363,7 +367,19 @@ export const createDeepSeekTtsClient = (
           );
         }
 
+        const mime = response.headers?.get("content-type")?.split(";")[0].trim().toLowerCase();
+        if (mime && /^(?:text\/|application\/(?:json|xml)|audio\/(?:mpeg|ogg|flac|mp4|aac))/.test(mime)) {
+          throw new DeepSeekTtsError("返回格式不是 PCM 或 WAV", {retryable:false});
+        }
         const audio = Buffer.from(await response.arrayBuffer());
+        const length = response.headers?.get("content-length");
+        const encoding = response.headers?.get("content-encoding");
+        // Fetch may transparently decompress the response. Compare like-for-like only.
+        if (length && (!encoding || encoding==="identity") && Number(length)!==audio.length)
+          throw new DeepSeekTtsError("语音响应长度不匹配", {retryable:false});
+        if (mime && ["audio/wav","audio/x-wav","audio/wave"].includes(mime) &&
+            (audio.toString("ascii",0,4)!=="RIFF" || audio.toString("ascii",8,12)!=="WAVE"))
+          throw new DeepSeekTtsError("缺少有效的 WAV 文件头", {retryable:false});
 
         if (audio.byteLength === 0) {
           throw new DeepSeekTtsError("DeepSeek TTS 返回空音频", { retryable: true });

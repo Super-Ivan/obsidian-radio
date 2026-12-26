@@ -124,6 +124,7 @@ export function SettingsPage() {
 
       setPreviewLabel(settings.availableVoices.find((voice) => voice.id === voiceId)?.label ?? "");
       setPreviewAudioUrl(payload.audioUrl);
+      if (payload.fallback) setPreviewError(payload.fallback);
     } catch (error) {
       if (isAuthError(error)) {
         reportAuthError();

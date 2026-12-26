@@ -174,6 +174,15 @@ describe("splitIntoBatches", () => {
 });
 
 describe("createDeepSeekTtsClient", () => {
+  it.each([["application/json","8"],["audio/wav","8"],["application/octet-stream","10"]])(
+    "refuses invalid success responses without a paid retry: %s",async (mime,length)=>{
+      const fetchImpl=vi.fn(async()=>({ok:true,status:200,
+        headers:new Headers({"content-type":mime,"content-length":length}),
+        arrayBuffer:async()=>new ArrayBuffer(8)}));
+      const client=createDeepSeekTtsClient(baseConfig,{fetchImpl});
+      await expect(client.synthesize("样例")).rejects.toThrow(/格式|长度|文件头/);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
   it("posts text, voice and pcm format to the DeepSeek endpoint", async () => {
     const calls: Array<{ url: string; init: Parameters<FetchLike>[1] }> = [];
     const client = createDeepSeekTtsClient(baseConfig, {
@@ -384,5 +393,25 @@ describe("extractPcmPayload", () => {
     expect(extracted.detectedSampleRate).toBe(24_000);
     expect(extracted.detectedChannels).toBe(1);
     expect(extracted.detectedBitsPerSample).toBe(16);
+  });
+
+  it("walks padded chunks, ignores embedded data markers and rejects malformed responses", () => {
+    const wav = Buffer.alloc(66);
+    wav.write("RIFF"); wav.writeUInt32LE(58,4); wav.write("WAVEJUNK",8);
+    wav.writeUInt32LE(5,16); wav.write("data!",20);
+    wav.write("fmt ",26); wav.writeUInt32LE(16,30);
+    wav.writeUInt16LE(1,34); wav.writeUInt16LE(1,36);
+    wav.writeUInt32LE(24000,38); wav.writeUInt32LE(48000,42);
+    wav.writeUInt16LE(2,46); wav.writeUInt16LE(16,48);
+    wav.write("data",50); wav.writeUInt32LE(8,54);
+    expect(extractPcmPayload(wav).pcm.length).toBe(8);
+    for (const [offset,value] of [[0,0],[8,0],[34,3],[36,2],[38,0],[42,0],[46,4],[48,24],[54,10]]) {
+      const bad = Buffer.from(wav);
+      bad.writeUInt16LE(value,offset);
+      expect(()=>extractPcmPayload(bad)).toThrow();
+    }
+    for(const payload of [wav.subarray(0,8),wav.subarray(0,64),Buffer.alloc(0),Buffer.alloc(3)]) {
+      expect(()=>extractPcmPayload(payload)).toThrow();
+    }
   });
 });

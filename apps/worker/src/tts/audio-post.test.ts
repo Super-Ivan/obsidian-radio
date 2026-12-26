@@ -235,6 +235,30 @@ describe("renderProgramAudio", () => {
       truePeakDb: -1.6
     });
     expect(result.batchCount).toBe(2);
+    expect(result.fallback).toBeUndefined();
+  });
+
+  it("reports unavailable verification even when the encoder succeeded",async()=>{
+    for(const verify of [ok("unreadable"),{code:1,stdout:"",stderr:"internal detail"}]){
+      const fake = createFakeRunner([ok(analysisStderr),ok(),verify]);
+      const result=await renderProgramAudio({
+        pcmChunks:[Buffer.alloc(1000)], outputPath:join(workDir,"unverified.mp3"),
+        ffmpegRunner:fake.runner, logger:()=>undefined
+      });
+      expect(result.fallback).toBe("响度复测失败，请试听确认");
+    }
+  });
+
+  it("degrades on a thrown verifier and on peak overshoot", async () => {
+    const normal = createFakeRunner([ok(analysisStderr), ok(), ok(ebur128Stderr(-16, -0.2))]);
+    const common = {pcmChunks:[Buffer.alloc(200)],outputPath:join(workDir,"warning.mp3"),logger:()=>undefined};
+    expect((await renderProgramAudio({...common,ffmpegRunner:normal.runner})).fallback).toContain("响度未达标");
+    let i=0;
+    const throws:FfmpegRunner=async()=>{
+      if(++i===3)throw Error("hidden details");
+      return ok(analysisStderr);
+    };
+    expect((await renderProgramAudio({...common,ffmpegRunner:throws})).fallback).toBe("响度复测失败，请试听确认");
   });
 
   it("warns but still returns audio when loudness is off target", async () => {
@@ -255,6 +279,7 @@ describe("renderProgramAudio", () => {
     expect(fake.calls).toHaveLength(3);
     expect(result.loudness?.integratedLufs).toBe(-18.2);
     expect(warnings.join("\n")).toContain("响度未达标");
+    expect(result.fallback).toContain("响度未达标");
   });
 
   it("degrades to single-pass normalisation when pass1 analysis fails", async () => {

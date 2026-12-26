@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">从一篇笔记到一期节目</title>
+  <desc id="desc">选定素材后，API 核对授权并写入制作队列。Worker 按授权编辑，合成音频，再由浏览器收听并记录进度。外部服务只在相关步骤接收文稿。</desc>
+  <defs>
+    <pattern id="ruler" width="32" height="16" patternUnits="userSpaceOnUse"><path d="M1 0v16 M9 8v8 M17 8v8 M25 8v8" stroke="#538684" stroke-width="2"/></pattern>
+    <g id="arrow" fill="none" stroke="#ffbc72" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"><path d="M0 0h42m-9-9 9 9-9 9"/></g>
+  </defs>
+  <rect width="800" height="360" rx="22" fill="#0b2c30"/>
+  <g fill="#eef9f6" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+    <g stroke="#a0dbce" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" fill="none">
+      <path d="M84 43h35l16 16v47H84z M119 43v17h16 M96 74h26M96 87h16"/>
+      <path d="M303 43l29 10v22q0 18-29 33-29-15-29-33V53z M289 73l10 10 18-20"/>
+      <path d="M467 70v12m10-27v42m10-35v28m10-51v74m10-59v44m10-37v30m10-21v12"/>
+      <path d="M661 88V73a30 30 0 0 1 60 0v15 M661 76h12v26h-6q-6 0-6-6z M721 76h-12v26h6q6 0 6-6z"/>
+    </g>
+    <use href="#arrow" x="185" y="76"/><use href="#arrow" x="379" y="76"/><use href="#arrow" x="573" y="76"/>
+    <g font-weight="bold" font-size="26">
+      <text x="109" y="151">选择内容</text><text x="303" y="151">核对授权</text><text x="497" y="151">制作节目</text><text x="691" y="151">播放续听</text>
+    </g>
+    <g fill="#b4d6d2" font-size="20">
+      <text x="109" y="186">笔记或订阅</text><text x="303" y="186">API 写入队列</text><text x="497" y="186">Worker 合成</text><text x="691" y="186">本机记进度</text>
+    </g>
+    <rect x="32" y="224" width="736" height="16" fill="url(#ruler)"/>
+    <path d="M497 213v38" stroke="#ffbc72" stroke-width="4"/>
+    <text fill="#ffbc72" x="400" y="287" font-size="24" font-weight="bold">编辑与语音分开授权</text>
+    <text x="400" y="324" font-size="20">关闭 AI 编辑后，云端语音服务仍需要收到播报稿。</text>
+  </g>
+</svg>

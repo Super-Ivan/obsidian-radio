@@ -1,0 +1,27 @@
+.director{display:grid;gap:12px;min-width:0;border:0;padding:0;margin:0;color:var(--ink-2);font-size:15px}
+.director p,.director blockquote{margin:0;line-height:1.7}
+.director-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:#07141c;border-radius:15px;padding:4px}
+.director button{min-height:44px;color:var(--ink-2);font-size:15px;border:0;background:none;border-radius:12px;cursor:pointer;padding:0 4px}
+.director-options button[aria-pressed=true]{background:var(--accent);color:var(--bg);font-weight:700}
+.director .director-switch{color:var(--accent);justify-self:start;text-align:left}
+.director-score{background:linear-gradient(125deg,#12333f,#152331);border:1px solid var(--line-strong);padding:18px;border-radius:16px;display:grid;gap:14px}
+.director-score strong{color:var(--accent);font-size:14px}
+.director blockquote{font:600 clamp(16px,4.4vw,20px)/1.5 "Songti SC",SimSun,serif;color:var(--ink)}
+.director-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(75px,1fr));row-gap:12px;text-align:center;font-variant-numeric:tabular-nums}
+.director-steps div{display:grid;gap:5px}
+.director-steps div+div{border-left:1px solid var(--line-strong)}
+.director-turn{color:#ffcc9b}
+@media(max-width:430px){.director-steps:has(>div:nth-child(4)){grid-template-columns:1fr 1fr}.director-steps div:nth-child(3):nth-last-child(2){border:0}}
+.director-steps b{font-size:20px;color:var(--accent)}
+.director small,.director summary{font-size:13px;line-height:1.65;color:#bbced7}
+.director summary{cursor:pointer;padding:6px 0}
+.director details p{white-space:pre-line}
+.director .director-listen{border:1px solid var(--accent);color:var(--accent)}
+.director audio,.generate-voice-select select{display:block;width:100%;min-width:0}
+.generate-voice-select{display:grid;gap:8px;min-width:0}
+.generate-workbench,.generate-workbench__panel{min-width:0}
+.draft-editor textarea{display:block;width:100%;max-width:100%;box-sizing:border-box;padding:12px;color:var(--ink);background:var(--bg-sunk);border:1px solid var(--line-strong);border-radius:12px;font:16px/1.6 var(--font-sans)}
+.draft-editor label{display:grid;gap:8px;color:var(--muted);font-size:14px}
+.draft-editor button{margin-right:12px;min-height:44px}
+.draft-editor [role=alert]{color:var(--danger)}
+.director button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}

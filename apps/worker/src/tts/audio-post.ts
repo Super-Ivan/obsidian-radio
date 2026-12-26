@@ -17,8 +17,9 @@
  * 集成测试用真实 ffmpeg（本机/worker 镜像都已装）。
  */
 
+import type { Cue } from "./direction";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -336,8 +337,17 @@ export const parseEbur128Summary = (stderr: string): LoudnessReport | null => {
   };
 };
 
+// 16-bit mono. At joins keep 120 ms after the last sample above -66 dBFS.
+// Never trim the final tail, internal breaths or an entirely quiet clip.
+export function trimJoinPadding(data: Buffer, sampleRate: number): Buffer {
+  let end = data.length;
+  while (end >= 2 && Math.abs(data.readInt16LE(end-2)) <= 16) end -= 2;
+  return end ? data.subarray(0,end+2*Math.round(sampleRate*0.12)) : data;
+}
+
 export type RenderProgramAudioOptions = {
   pcmChunks: readonly Buffer[];
+  cues?: readonly Cue[];
   outputPath: string;
   batchSilenceMs?: number;
   sampleRate?: number;
@@ -353,10 +363,12 @@ export type RenderProgramAudioResult = {
   pcmBytes: number;
   measurement: LoudnormMeasurement | null;
   loudness: LoudnessReport | null;
+  fallback?: string;
 };
 
 export const renderProgramAudio = async ({
   pcmChunks,
+  cues,
   outputPath,
   batchSilenceMs = DEFAULT_BATCH_SILENCE_MS,
   sampleRate = PCM_SAMPLE_RATE,
@@ -369,10 +381,9 @@ export const renderProgramAudio = async ({
     throw new Error("没有可编码的 PCM 数据（TTS 未返回任何批次）");
   }
 
-  const track = buildPcmTrack({ chunks: pcmChunks, sampleRate, silenceMs: batchSilenceMs });
-
-  if (track.length === 0) {
-    throw new Error("PCM 拼接结果为空，拒绝生成空音频");
+  if (cues && cues.length !== pcmChunks.length) throw Error("声音分段与音频数量不一致");
+  if (pcmChunks.some(chunk => !chunk.length || chunk.length%2)) {
+    throw new Error("PCM 分段为空或被截断，拒绝生成音频");
   }
 
   const runner = ffmpegRunner ?? createSpawnFfmpegRunner(ffmpegBin);
@@ -380,13 +391,35 @@ export const renderProgramAudio = async ({
   const pcmPath = join(workDir, "program.pcm");
 
   try {
-    writeFileSync(pcmPath, track);
+    if (cues) {
+      const dry = join(workDir,"dry.pcm");
+      const wet = join(workDir,"wet.pcm");
+      for (const [index,cue] of cues.entries()) {
+        writeFileSync(dry, pcmChunks[index]);
+        const rate = 1 + parseFloat(cue.rate) / 100;
+        const volume = 1 + parseFloat(cue.volume) / 100;
+        const result = await runner([...buildInputArgs(dry,sampleRate), "-af",
+          "atempo="+rate+",volume="+volume, "-f","s16le",wet]);
+        if (result.code !== 0) throw Error("声音导演分段处理失败");
+        const audio = readFileSync(wet);
+        if (!audio.length) throw Error("声音导演未取得有效音频");
+        // Avoid retaining a second complete PCM track in memory for long articles.
+        appendFileSync(pcmPath, cue.pauseMs ? trimJoinPadding(audio, sampleRate) : audio);
+        if (cue.pauseMs) appendFileSync(pcmPath, Buffer.alloc(2 * Math.round(cue.pauseMs * sampleRate / 1000)));
+      }
+    } else if (pcmChunks.length === 1) {
+      writeFileSync(pcmPath, pcmChunks[0]);
+    } else {
+      writeFileSync(pcmPath, buildPcmTrack({ chunks: pcmChunks, sampleRate, silenceMs: batchSilenceMs }));
+    }
+    const pcmBytes = statSync(pcmPath).size;
     mkdirSync(dirname(outputPath), { recursive: true });
 
     const analysis = await runner(
       buildLoudnormAnalysisArgs({ inputPath: pcmPath, sampleRate })
     );
 
+    const notices:string[]=[];
     let measurement: LoudnormMeasurement | null = null;
 
     if (analysis.code === 0) {
@@ -394,6 +427,7 @@ export const renderProgramAudio = async ({
     }
 
     if (!measurement) {
+      notices.push("已降级为单遍响度归一");
       logger(
         `[audio-post] loudnorm pass1 分析失败（exit ${analysis.code}），降级为单遍动态归一；stderr=${tail(
           analysis.stderr,
@@ -415,10 +449,12 @@ export const renderProgramAudio = async ({
     let loudness: LoudnessReport | null = null;
 
     if (verify) {
-      const measured = await runner(buildMeasureArgs(outputPath));
-      loudness = measured.code === 0 ? parseEbur128Summary(measured.stderr) : null;
-
-      if (loudness) {
+      const measured = await runner(buildMeasureArgs(outputPath)).catch(()=>null);
+      loudness = measured?.code === 0 ? parseEbur128Summary(measured.stderr) : null;
+      if (!loudness) {
+        notices.push("响度复测失败，请试听确认");
+        logger("[audio-post] 响度复测失败");
+      } else {
         const integratedOff =
           Math.abs(loudness.integratedLufs - LOUDNESS_TARGET.integratedLufs) >
           LOUDNESS_WARN_TOLERANCE_LU;
@@ -426,6 +462,7 @@ export const renderProgramAudio = async ({
           loudness.truePeakDb > LOUDNESS_TARGET.truePeakDb + TRUE_PEAK_WARN_TOLERANCE_DB;
 
         if (integratedOff || peakOver) {
+          notices.push("响度未达标，请试听确认");
           logger(
             `[audio-post] 响度未达标：I=${loudness.integratedLufs} LUFS（目标 ${LOUDNESS_TARGET.integratedLufs}）、TP=${loudness.truePeakDb} dBTP（目标 ≤ ${LOUDNESS_TARGET.truePeakDb}），已出片但需人工复核`
           );
@@ -435,8 +472,9 @@ export const renderProgramAudio = async ({
 
     return {
       outputPath,
+      ...(notices.length ? {fallback:notices.join(" · ")} : {}),
       batchCount: pcmChunks.length,
-      pcmBytes: track.length,
+      pcmBytes,
       measurement,
       loudness
     };

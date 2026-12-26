@@ -2,6 +2,9 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import subprocess
+import shutil
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -14,6 +17,7 @@ from edge_tts_synthesize import (
     split_text_by_length,
     split_segment_for_retry,
     synthesize_segment,
+    synthesize,
 )
 
 
@@ -138,6 +142,31 @@ class SynthesizeSegmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(audio.decode("utf-8"), "今天这期，讲标题。")
         self.assertEqual(FakeCommunicate.calls[0]["boundary"], "SentenceBoundary")
         self.assertNotIn("boundary", FakeCommunicate.calls[1])
+
+
+class DirectedEdgeTests(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs local ffmpeg")
+    async def test_decodes_segments_and_adds_only_requested_gap(self):
+        # Synthetic constant PCM fixture. No real speech service or account.
+        mp3 = subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "s16le", "-ar", "24000", "-ac", "1",
+             "-i", "pipe:0", "-f", "mp3", "pipe:1"],
+            input=b"\x10\x02"*12000, check=True, capture_output=True,
+        ).stdout
+        async def fake_save(communicator, output):
+            Path(output).write_bytes(mp3)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {"edge_tts": FakeEdgeTts}), \
+             patch.object(FakeCommunicate, "save", fake_save):
+            path = Path(tmp) / "speech.pcm"
+            async def render(pause):
+                data = {"voice":"fixture","output":str(path),"pcm":True,
+                        "segments":[{"text":"开场","pauseMs":pause},{"text":"收尾"}]}
+                await synthesize(load_payload_from_bytes(json.dumps(data).encode()))
+                return path.read_bytes()
+            plain = await render(0)
+            directed = await render(360)
+            middle = len(plain)//2
+            self.assertEqual(directed, plain[:middle]+bytes(360*48)+plain[middle:])
 
 
 if __name__ == "__main__":

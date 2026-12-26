@@ -38,7 +38,7 @@ it.each(["ok","disabled","denied","failed","revoked"])("RSS → authorization �
     expect(save.json().configured).toBe(true);
     expect(save.body).not.toContain(policy.apiKey);
     expect(JSON.stringify(repo.preferences.get("default-user","editor",defaults))).not.toContain(policy.apiKey);
-    const enqueue=(consent:string)=>app.inject({method:"POST",url:"/generate",headers,payload:{mode:"interactive",consent,storyId:feed.stories[0].id}});
+    const enqueue=(consent:string)=>app.inject({method:"POST",url:"/generate",headers,payload:{mode:"interactive",direction:"story",consent,storyId:feed.stories[0].id}});
     expect((await enqueue("deepseek")).statusCode).toBe(403);
     expect((await enqueue("edge")).statusCode).toBe(202);
     expect((await enqueue("edge")).statusCode).toBe(409);
@@ -46,7 +46,8 @@ it.each(["ok","disabled","denied","failed","revoked"])("RSS → authorization �
     const edited="这是经过编辑的自然口播文稿，欢迎收听。";
     const fetcher=vi.fn(async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:edited}}]}),{status:mode==="failed"?503:200}));
     vi.stubGlobal("fetch",fetcher);
-    await runGenerationCycle(repo,"default-user",{synthesizeProgramAudio:async({scriptText})=>{
+    await runGenerationCycle(repo,"default-user",{synthesizeProgramAudio:async({scriptText,direction})=>{
+      expect(direction).toBe("story");
       if(mode==="ok")expect(scriptText).toBe(edited);
       else expect(scriptText).toContain("宇宙");
       return {audioUrl:"/media/audio/test.mp3"};

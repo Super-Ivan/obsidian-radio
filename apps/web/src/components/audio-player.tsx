@@ -134,7 +134,7 @@ export function AudioPlayer({
       : shouldStartInCompactMode()
   );
   const [transcriptTab, setTranscriptTab] = useState<TranscriptTab>("current-script");
-  const [autoplayNext, setAutoplayNext] = useState(true);
+  const [autoplayNext, setAutoplayNext] = useState(initialPlayerState.state.autoplayNext ?? true);
   const [sleep, setSleep] = useState<SleepState>(() => {
     const storedSleep = initialPlayerState.state.sleep;
 
@@ -152,6 +152,7 @@ export function AudioPlayer({
   const [isChaptersOpen, setIsChaptersOpen] = useState(false);
   const [isSleepMenuOpen, setIsSleepMenuOpen] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedUrlRef = useRef<string | null>(null);
   const dockRef = useRef<HTMLElement | null>(null);
   const handledAutoplayTokenRef = useRef<number | null>(null);
   const persistedStateRef = useRef<PersistedPlayerState>({ ...initialPlayerState.state, ui: {compact:isCompact} });
@@ -303,6 +304,7 @@ export function AudioPlayer({
     }
 
     setAudioError("");
+    loadedUrlRef.current = null;
     setTransport("idle");
     setDurationSeconds(0);
     setCurrentTimeSeconds(0);
@@ -325,7 +327,7 @@ export function AudioPlayer({
         document.title = `${program.title} · 黑曜石电台`;
       }
     }
-  }, [persistPlayerState, program?.id]);
+  }, [persistPlayerState, program?.id, versionedAudioUrl]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -355,7 +357,7 @@ export function AudioPlayer({
       const remaining = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
       setSleepRemainingSeconds(remaining);
 
-      if (remaining <= 0) {
+      if (remaining <= 0 && fadeTimerRef.current === null) {
         beginSleepFadeOut();
       }
     };
@@ -383,15 +385,21 @@ export function AudioPlayer({
 
   const saveCurrentPosition = useCallback(() => {
     writePositionThrottledRef.current?.flush();
-    const clock = liveClockRef.current;
-    if (clock.durationSeconds > 0) persistPosition(clock.currentTimeSeconds, clock.durationSeconds);
+    const audio = audioRef.current;
+    const { durationSeconds } = liveClockRef.current;
+    if (audio && loadedUrlRef.current && durationSeconds > 0) persistPosition(audio.currentTime, durationSeconds);
   }, [persistPosition]);
 
   useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") saveCurrentPosition();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", saveCurrentPosition);
 
     return () => {
       window.removeEventListener("pagehide", saveCurrentPosition);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [saveCurrentPosition]);
 
@@ -413,14 +421,20 @@ export function AudioPlayer({
     }
 
     if (versionedAudioUrl && audioRef.current) {
+      const audio = audioRef.current;
       try {
         setAudioError("");
-        if (audioRef.current.error) audioRef.current.load();
-        await audioRef.current.play();
+        if (audio.error) {
+          loadedUrlRef.current = null;
+          audio.load();
+        }
+        await audio.play();
+        if (audio !== audioRef.current || programRef.current?.id !== program.id) return;
         setTransport("playing");
         positionStateThrottleRef.current.reset();
       } catch (error) {
-        if ((error as Error)?.name !== "AbortError") setAudioError("播放失败，请检查连接或刷新后重新登录。");
+        if (audio !== audioRef.current || programRef.current?.id !== program.id) return;
+        if ((error as Error)?.name !== "AbortError") setAudioError("播放失败，请点播放键重试，或刷新后重新登录。");
         setTransport("paused");
       }
       return;
@@ -498,9 +512,12 @@ export function AudioPlayer({
 
   const seekTo = useCallback(
     (nextSeconds: number) => {
+      const duration = liveClockRef.current.durationSeconds;
+      if (!loadedUrlRef.current || duration <= 0 || !Number.isFinite(nextSeconds)) return;
+      const target = Math.max(0, Math.min(duration, nextSeconds));
       writePositionThrottledRef.current?.flush();
-      applyCurrentTime(nextSeconds);
-      persistPosition(nextSeconds, liveClockRef.current.durationSeconds);
+      applyCurrentTime(target);
+      persistPosition(target, duration);
     },
     [applyCurrentTime, persistPosition]
   );
@@ -526,13 +543,20 @@ export function AudioPlayer({
     [seekTo]
   );
 
-  const currentProgramIndex = program ? programs.findIndex((item) => item.id === program.id) : -1;
-  const previousProgram =
-    currentProgramIndex > 0 ? programs[currentProgramIndex - 1] ?? null : null;
-  const nextProgram =
-    currentProgramIndex >= 0 && currentProgramIndex < programs.length - 1
-      ? programs[currentProgramIndex + 1] ?? null
-      : null;
+  // Explicitly selecting a draft may preview its summary. Queue traversal
+  // should never switch to a browser speech preview or open archived items.
+  const { previousProgram, nextProgram } = useMemo(() => {
+    const index = programs.findIndex((item) => item.id === program?.id);
+    const adjacent = (step: number) => {
+      if (index < 0) return null;
+      for (let i = index + step; i >= 0 && i < programs.length; i += step) {
+        const item = programs[i];
+        if (item?.status === "ready" && item.audioUrl && !item.archivedAt) return item;
+      }
+      return null;
+    };
+    return { previousProgram: adjacent(-1), nextProgram: adjacent(1) };
+  }, [program?.id, programs]);
 
   const goToNextProgram = useCallback(() => {
     if (!nextProgram) {
@@ -555,6 +579,7 @@ export function AudioPlayer({
   const handleEnded = useCallback(() => {
     setTransport("ended");
     writePositionThrottledRef.current?.flush();
+    if (durationSeconds > 0) persistPosition(durationSeconds, durationSeconds);
 
     if (sleep.mode === "afterTrack") {
       clearSleep();
@@ -564,7 +589,7 @@ export function AudioPlayer({
     if (autoplayNext && nextProgram) {
       onSelectProgram(nextProgram, { autoplay: true });
     }
-  }, [autoplayNext, clearSleep, nextProgram, onSelectProgram, sleep.mode]);
+  }, [autoplayNext, clearSleep, durationSeconds, nextProgram, onSelectProgram, persistPosition, sleep.mode]);
 
   useEffect(() => {
     // The page must reserve exactly as much space as the dock currently takes,
@@ -718,13 +743,15 @@ export function AudioPlayer({
   const displayPlayLabel = versionedAudioUrl
     ? isPlaying
       ? "暂停节目"
-      : "播放节目"
+      : audioError ? "重试播放" : "播放节目"
     : isFailedWithoutAudio
       ? "节目生成失败"
       : isPlaying
         ? "暂停预听"
         : "播放预听";
-  const transportLabel = isPlaying ? "正在播放" : transport === "ended" ? "已播完" : "已暂停";
+  const transportLabel = isPlaying ? "正在播放" : transport === "ended" ? "已播完"
+    : currentTimeSeconds > 1 && currentTimeSeconds < durationSeconds - 1
+      ? `续听 · ${formatPlaybackTime(currentTimeSeconds)}` : "已暂停";
 
   const transcriptPanelText =
     transcriptTab === "current-script"
@@ -797,6 +824,7 @@ export function AudioPlayer({
                 <input
                   id="player-progress"
                   aria-label="播放进度"
+                  aria-valuetext={`已播放 ${formatPlaybackTime(currentTimeSeconds)}，共 ${formatPlaybackTime(durationSeconds)}`}
                   className="player-dock__range"
                   type="range"
                   min="0"
@@ -836,7 +864,7 @@ export function AudioPlayer({
                   className="player-dock__chip"
                   aria-label="后退 15 秒"
                   onClick={() => skipBy(-SKIP_SECONDS)}
-                  disabled={!versionedAudioUrl}
+                  disabled={!versionedAudioUrl || !durationSeconds}
                 >
                   -15s
                 </button>
@@ -845,7 +873,7 @@ export function AudioPlayer({
                   className="player-dock__chip"
                   aria-label="前进 15 秒"
                   onClick={() => skipBy(SKIP_SECONDS)}
-                  disabled={!versionedAudioUrl}
+                  disabled={!versionedAudioUrl || !durationSeconds}
                 >
                   +15s
                 </button>
@@ -863,7 +891,10 @@ export function AudioPlayer({
                   className="player-dock__chip"
                   aria-pressed={autoplayNext}
                   aria-label="自动连播"
-                  onClick={() => setAutoplayNext((value) => !value)}
+                  onClick={() => {
+                    setAutoplayNext(!autoplayNext);
+                    persistPlayerState({ autoplayNext: !autoplayNext });
+                  }}
                 >
                   自动连播
                 </button>
@@ -1003,12 +1034,14 @@ export function AudioPlayer({
             preload="metadata"
             onEnded={handleEnded}
             onPause={() => {
+              saveCurrentPosition();
               setTransport((current) => (current === "ended" ? current : "paused"));
             }}
             onPlay={() => {setAudioError("");setTransport("playing");}}
             onLoadedMetadata={(event) => {
               const audio = event.currentTarget;
-              const nextDuration = audio.duration || 0;
+              const nextDuration = Number.isFinite(audio.duration) ? audio.duration : 0;
+              loadedUrlRef.current = versionedAudioUrl;
               setDurationSeconds(nextDuration);
 
               const currentProgram = programRef.current;
@@ -1028,6 +1061,9 @@ export function AudioPlayer({
               positionStateThrottleRef.current.reset();
             }}
             onTimeUpdate={(event) => {
+              // Loading/resetting media can emit timeupdate at zero before
+              // loadedmetadata has had a chance to restore the saved offset.
+              if (loadedUrlRef.current !== versionedAudioUrl || !durationSeconds) return;
               const seconds = event.currentTarget.currentTime || 0;
               liveClockRef.current = { currentTimeSeconds: seconds, durationSeconds };
               setCurrentTimeSeconds(seconds);
@@ -1037,7 +1073,9 @@ export function AudioPlayer({
               }
             }}
             onError={() => {
-              setAudioError("音频未能加载，请检查网络后重试，或刷新页面重新登录。");
+              writePositionThrottledRef.current?.flush();
+              loadedUrlRef.current = null;
+              setAudioError("音频未能加载，请检查网络后点播放键重试，或刷新页面重新登录。");
               setTransport("paused");
             }}
           />

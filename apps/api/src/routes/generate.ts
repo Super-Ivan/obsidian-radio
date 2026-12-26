@@ -11,7 +11,10 @@ import { normalizeScope, resolveConfiguredEligibleFolders, selectVaultNoteSnapsh
 import { resolveTtsProvider } from "../runtime";
 import { getChineseVoiceById } from "../voices";
 
+import { isDirection, type Direction } from "@obsidian-radio/core/src/direction";
+
 type GeneratePayload = {
+  direction?: Direction;
   mode?: ProgramMode;
   mood?: string;
   theme?: string;
@@ -82,6 +85,8 @@ export const registerGenerateRoutes = async (app: FastifyInstance, context: AppC
       return reply.code(400).send({ message: "生成模式无效" });
     }
 
+    if (payload.direction !== undefined && !isDirection(payload.direction))
+      return reply.code(400).send({message:"不支持的声音导演预设"});
     const mode = payload.mode;
     if (payload.uploadIds !== undefined && (!Array.isArray(payload.uploadIds) ||
         !payload.uploadIds.length || payload.uploadIds.some((id) => typeof id !== "string" || !id) ||
@@ -199,7 +204,7 @@ export const registerGenerateRoutes = async (app: FastifyInstance, context: AppC
           consent: payload.consent,
           editor: payload.deliveryId ? deliveryEditor : (payload.storyId ? policy.editRss : selectedUploads.length ? policy.editUploads : covers(source.filename,policy.editFolders))
             ? editorId(policy,context.ownerId) : undefined,
-          mode, theme, mood: payload.mood, voice: effectiveVoice,
+          mode, theme, mood: payload.mood, voice: effectiveVoice, direction: payload.direction,
           depthPreference: payload.depthPreference,
           uploadIds: selectedUploads.length ? [source.id] : [],
           uploads: [source],

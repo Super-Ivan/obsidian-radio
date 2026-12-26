@@ -1066,6 +1066,7 @@ describe("deepseek tts synthesizer", () => {
       });
 
       expect(result.audioUrl).toBe("/media/audio/program-1.mp3");
+      expect(result.fallback).toContain("响度复测失败");
       expect(calls).toHaveLength(1);
       expect(JSON.parse(calls[0] as string)).toMatchObject({
         voice_id: expected,
@@ -1079,6 +1080,26 @@ describe("deepseek tts synthesizer", () => {
     } finally {
       rmSync(storageRoot, { recursive: true, force: true });
     }
+  });
+
+  it.each([undefined, "story"] as const)("rejects mixed WAV and raw sample rates before encoding (%s)",async direction=>{
+    const wav=Buffer.alloc(48);
+    wav.write("RIFF");wav.writeUInt32LE(40,4);wav.write("WAVEfmt ",8);
+    wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+    wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);
+    wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
+    wav.write("data",36);wav.writeUInt32LE(4,40);
+    const {runner,args}=okRunner();
+    let calls=0;
+    const synthesize=createDeepSeekSynthesizer({
+      env:{TTS_PROVIDER:"deepseek",DEEPSEEK_API_KEY:"fixture"},
+      ffmpegRunner:runner, logger:()=>undefined,
+      fetchImpl:async()=>({ok:true,status:200,arrayBuffer:async()=>new Uint8Array(calls++ ? Buffer.alloc(12) : wav).buffer})
+    });
+    const scriptText="开头。"+"吹风。".repeat(4200)+"结尾。";
+    await expect(synthesize({programId:"fixture",title:"",summary:"",direction,scriptText,
+      segments:[{text:scriptText}]})).rejects.toThrow("分段采样率不一致");
+    expect(args).toHaveLength(0);
   });
 
   it("splits long scripts into multiple DeepSeek batches", async () => {

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError, isAuthError, type GenerateResponse, type SettingsResponse } from "../lib/api";
+import { VoiceDirector } from "../components/voice-director";
+import type { Direction } from "@obsidian-radio/core/src/direction";
 import { useAuth } from "../lib/auth-context";
 
 type GenerateStatus = "idle" | "submitting" | "queued" | "error";
@@ -10,6 +12,7 @@ type LocalUpload = {
   file: File;
   filename: string;
   selected: boolean;
+  draft?: string;
 };
 
 function readFileAsText(file: File) {
@@ -29,6 +32,36 @@ function readFileAsText(file: File) {
   });
 }
 
+function UploadDraft({upload,update,disabled}:{
+  upload:LocalUpload;update:(value?:string)=>void;disabled:boolean
+}){
+  const [open,setOpen]=useState(false);
+  const [error,setError]=useState("");
+  const [loading,setLoading]=useState(false);
+  async function toggle(){
+    if(open){setOpen(false);return}
+    setLoading(true);setError("");
+    try{
+      if(upload.draft===undefined)update(await readFileAsText(upload.file));
+      setOpen(true);
+    }catch{setError("读取失败，请重新选择文件。")}
+    finally{setLoading(false)}
+  }
+  return <div className="draft-editor">
+    <button type="button" className="library-link" disabled={disabled||loading} onClick={()=>void toggle()}>
+      {loading?"读取中…":open?"收起文稿":upload.draft===undefined?"核对与编辑":"继续编辑"}
+    </button>
+    {open&&<label>仅修改本次上传，离开页面后草稿不保留。请先删去私密内容。
+      <textarea aria-label={"本次文稿 "+upload.filename} rows={7} spellCheck={false} disabled={disabled}
+        value={upload.draft??""} onChange={e=>update(e.target.value)}/>
+    </label>}
+    {upload.draft!==undefined&&<button type="button" className="library-link" disabled={disabled}
+      onClick={()=>{if(confirm("放弃本次编辑并使用原文件？")){update();setOpen(false)}}}>恢复原文件</button>}
+    {error&&<p role="alert">{error}</p>}
+    {upload.draft!==undefined&&!upload.draft.trim()&&<p role="alert">文稿为空，请补充正文或取消勾选。</p>}
+  </div>;
+}
+
 export function GeneratePage() {
   const { status: authStatus, signIn, reportAuthError } = useAuth();
   const uploadSequence = useRef(0);
@@ -43,6 +76,7 @@ export function GeneratePage() {
   const [jobId, setJobId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [direction,setDirection]=useState<Direction>();
   const [selectedVoice, setSelectedVoice] = useState("zh-CN-YunyangNeural");
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [folderSelectionChanged, setFolderSelectionChanged] = useState(false);
@@ -179,7 +213,7 @@ export function GeneratePage() {
     const uploadedIds: string[] = [];
 
     for (const upload of selectedUploads) {
-      const content = await readFileAsText(upload.file);
+      const content = upload.draft ?? await readFileAsText(upload.file);
       const payload = await api.uploadNote({
         filename: upload.filename,
         content,
@@ -205,13 +239,13 @@ export function GeneratePage() {
     setErrorMessage(null);
 
     try {
-      const uploadIds = selectedUploads.length > 0 ? await uploadSelectedNotes() : [];
+      const uploadIds = !revision && selectedUploads.length > 0 ? await uploadSelectedNotes() : [];
 
       const payload = await api.queueGeneration({
         mode: "interactive",
         consent: settings?.ttsProvider ?? "edge",
         ...(revision ? {revision} : uploadIds.length ? { uploadIds } : folderSelectionChanged ? { folders: selectedFolders } : {}),
-        voice: selectedVoice
+        voice: selectedVoice, direction
       });
       if (revision) setRevisions(items=>items.filter(i=>i.digest!==revision));
       setEpisodes(payload.episodes ?? []);
@@ -323,14 +357,17 @@ export function GeneratePage() {
                     清空列表，改用笔记库
                   </button>
                   {uploads.map((upload) => (
-                    <label key={upload.id} className="upload-list__item">
+                    <div key={upload.id}><label className="upload-list__item">
                       <input
                         type="checkbox"
-                        checked={upload.selected}
+                        checked={upload.selected} disabled={isSubmittingGeneration}
                         onChange={() => toggleUploadSelection(upload.id)}
                       />
                       <span>{`使用 ${upload.filename}`}</span>
                     </label>
+                    {upload.selected&&<UploadDraft upload={upload} disabled={isSubmittingGeneration}
+                      update={draft=>setUploads(items=>items.map(item=>item.id===upload.id?{...item,draft}:item))}/>}
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -376,7 +413,7 @@ export function GeneratePage() {
 
               <section className="generate-workbench__panel generate-workbench__section">
                 <div className="generate-workbench__heading">
-                  <h3>本次音源</h3>
+                  <h3>声音导演</h3>
                 </div>
                 <label className="generate-voice-select" htmlFor="generation-voice">
                   <span>本次音源</span>
@@ -393,6 +430,9 @@ export function GeneratePage() {
                     ))}
                   </select>
                 </label>
+                {settings && <VoiceDirector voice={selectedVoice} voices={settings.availableVoices}
+                  onVoice={setSelectedVoice} provider={settings.ttsProvider??"edge"}
+                  value={direction} onChange={setDirection} disabled={isSubmittingGeneration} />}
               </section>
           </div>
         ) : null}
@@ -416,7 +456,7 @@ export function GeneratePage() {
           className="action-pill"
           onClick={() => void queueGeneration()}
           disabled={!isAuthenticatedNow || !settings || isSubmittingGeneration ||
-            (uploads.length ? !selectedUploads.length : !selectedFolders.length)}
+            (uploads.length ? !selectedUploads.length || selectedUploads.some(u=>u.draft!==undefined&&!u.draft.trim()) : !selectedFolders.length)}
         >
           {isSubmittingGeneration ? "排队中..." : "加入生成队列"}
         </button>

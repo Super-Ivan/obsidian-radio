@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src 'self' file:;script-src 'unsafe-inline'">
+<title>城市醒来的声音 · 同稿对听</title>
+<style>
+body{background:#09161d;color:#f5f4ee;width:min(90%,740px);margin:6vh auto;font:17px/1.7 system-ui,sans-serif}
+h1{font-family:SimSun,serif;margin:6px 0 12px}small{color:#c1d3db}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:30px 0 18px}
+button{color:inherit;border:1px solid #456472;border-radius:12px;background:#122932;padding:12px 0;font:inherit}
+button[aria-pressed=true]{color:#071922;background:#ffb473}
+audio{width:100%}p{white-space:pre-line}strong{color:#ffb473}article{padding:12px 22px;background:#122932;border-radius:18px}
+</style></head>
+<body><strong>黑曜石电台 · 同稿对听</strong><h1>城市醒来的声音</h1>
+<small>同一个离线女声，音量已统一。点选版本，均从开头播放。试着比较问句后的停顿、年份与 RSS 的读法，再听最后一句。</small>
+<nav></nav><button id="pivot">从第 17 秒听转折</button><audio controls src="plain.mp3"></audio><p role="status"></p><article><p id="copy"></p></article>
+<small>Windows 本机语音 · 未调用 Edge 或 DeepSeek。数据来自本次编码后的测量。</small>
+<script>
+const {rows,auditionText}=__REPORT__;
+const audio=document.querySelector("audio"),statusLine=document.querySelector("[role=status]");
+document.querySelector("#copy").textContent=auditionText;
+function display(i){
+ document.querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
+ const r=rows[i];
+ statusLine.textContent=r.seconds+" 秒 · "+r.integratedLufs+" LUFS · 峰值 "+r.truePeakDb+" dBTP";
+}
+rows.forEach((r,i)=>{
+ const b=document.createElement("button");b.textContent=["原声","故事","简报","夜读"][i];
+ b.onclick=()=>{display(i);audio.src=r.mode+".mp3";audio.play().catch(()=>statusLine.textContent="请确认样片与本页在同一目录，再点播放。")};
+ document.querySelector("nav").append(b);
+});
+document.querySelector("#pivot").onclick=()=>{audio.currentTime=17;audio.play().catch(()=>statusLine.textContent="请先选择一个版本。")};
+display(0);
+</script></body></html>
